@@ -877,8 +877,18 @@ def run_large_scale_256sl_and_ink_recovery(
     pred_rerender_mo = predict_ink_map_multioffset(sv_rerender, model, dev, layer_starts=(4, 6, 8), norm_scope="patch", blend="hann", stride=64, batch_size=7)
     gate_rerender = compute_ink_metrics(pred_rerender, ref_crop)
     gate_rerender_mo = compute_ink_metrics(pred_rerender_mo, ref_crop)
+
+    # Also verify C^2 surface fairing (sigma=2.0) preserves PHerc0211 Fidelity Gate
+    from scipy.ndimage import gaussian_filter as _gf2
+    xx_f, yy_f, zz_f = (_gf2(a, sigma=2.0, mode="nearest") for a in (xx, yy, zz))
+    nz_f, ny_f, nx_f = _compute_unit_normals_zyx(zz_f, yy_f, xx_f, ref_zyx=None, smooth_sigma=0.5)
+    sv_rerender_c2 = _sample_normal_stack_from_grid(ct211_box, (gz0, gy0, gx0), zz_f, yy_f, xx_f, nz_f, ny_f, nx_f, num_slices=28, slice_step=1.0, normal_sign=-1.0, order=1)
+    gate_ct_r_c2 = float(np.corrcoef(sv_rerender_c2[14].ravel(), sv_off[14].ravel())[0, 1])
+    pred_rerender_c2_mo = predict_ink_map_multioffset(sv_rerender_c2, model, dev, layer_starts=(4, 6, 8), norm_scope="patch", blend="hann", stride=64, batch_size=7)
+    gate_rerender_c2_mo = compute_ink_metrics(pred_rerender_c2_mo, ref_crop)
     print(f"  Fidelity Gate (official SV -> ink_eval, {t_off_s:.2f}s): ls=6 r={gate_sv['pearson_r']:.4f} dice={gate_sv['dice_f1']:.4f} auc={gate_sv['auroc']:.4f} | mo(4,6,8) r={gate_sv_mo['pearson_r']:.4f}")
-    print(f"  Fidelity Gate (rerendered GT -> ink_eval): CT r={gate_ct_r:.4f} | ls=6 r={gate_rerender['pearson_r']:.4f} dice={gate_rerender['dice_f1']:.4f} auc={gate_rerender['auroc']:.4f} | mo(4,6,8) r={gate_rerender_mo['pearson_r']:.4f}")
+    print(f"  Fidelity Gate (rerendered GT raw -> ink_eval): CT r={gate_ct_r:.4f} | ls=6 r={gate_rerender['pearson_r']:.4f} | mo(4,6,8) r={gate_rerender_mo['pearson_r']:.4f}")
+    print(f"  Fidelity Gate (rerendered GT C2=2.0 -> ink_eval): CT r={gate_ct_r_c2:.4f} | mo(4,6,8) r={gate_rerender_c2_mo['pearson_r']:.4f} auc={gate_rerender_c2_mo['auroc']:.4f}")
 
     # 8b. Real ink-recovery evaluation across masked 64x28 m7 hole on PHerc0139 256-slice w026..w029
     from scipy.ndimage import gaussian_filter as _gf
@@ -921,13 +931,17 @@ def run_large_scale_256sl_and_ink_recovery(
     }
     stack_crossings = {nm: int(np.sum(np.diff(arr, axis=0) < 0.5)) for nm, arr in sol_dict.items()}
 
+    raw_mean_r: Dict[str, list[float]] = {nm: [] for nm in sol_dict}
+    c2_mean_r: Dict[str, list[float]] = {nm: [] for nm in sol_dict}
+
     for k_target, wname in [(1, "w026"), (2, "w027"), (3, "w028"), (4, "w029")]:
         gt_fill = gt_kzt[k_target].copy()
         fin = np.isfinite(gt_fill)
         if not fin.all():
             gt_fill[~fin] = s_ct[k_target][~fin]
-        sv_gt_p = render_surface_volume_cyl(ct_box, frame, gt_fill, origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=1.0, out_hw=out_hw)
-        sv_gt_m = render_surface_volume_cyl(ct_box, frame, gt_fill, origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=-1.0, out_hw=out_hw)
+        # Primary fair comparison uses identical C^2 surface fairing (sigma=2.0) on ALL methods (including GT)
+        sv_gt_p = render_surface_volume_cyl(ct_box, frame, gt_fill, origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=1.0, out_hw=out_hw, surface_smooth_sigma=2.0)
+        sv_gt_m = render_surface_volume_cyl(ct_box, frame, gt_fill, origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=-1.0, out_hw=out_hw, surface_smooth_sigma=2.0)
         ink_p = predict_ink_map(sv_gt_p, model, dev, layer_start=6, stride=64)
         ink_m = predict_ink_map(sv_gt_m, model, dev, layer_start=6, stride=64)
         sp = float(np.percentile(ink_p, 98) - np.percentile(ink_p, 50))
@@ -936,11 +950,16 @@ def run_large_scale_256sl_and_ink_recovery(
         sv_gt = sv_gt_p if sp >= sm else sv_gt_m
         ink_gt = ink_p if sp >= sm else ink_m
         ink_gt_mo = predict_ink_map_multioffset(sv_gt, model, dev, layer_starts=(4, 6, 8), stride=64)
+
+        sv_gt_raw = render_surface_volume_cyl(ct_box, frame, gt_fill, origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=ns, out_hw=out_hw, surface_smooth_sigma=0.0)
+        ink_gt_raw_mo = predict_ink_map_multioffset(sv_gt_raw, model, dev, layer_starts=(4, 6, 8), stride=64)
+
         w_entry = {"normal_sign": ns, "gt_contrast_p98_p50": round(max(sp, sm), 4), "methods": {}}
         if wname in ("w028", "w029"):
             saved_maps[wname] = {"GT": ink_gt_mo}
         for nm, arr in sol_dict.items():
-            sv = render_surface_volume_cyl(ct_box, frame, arr[k_target], origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=ns, out_hw=out_hw)
+            # C^2 faired (sigma=2.0, primary)
+            sv = render_surface_volume_cyl(ct_box, frame, arr[k_target], origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=ns, out_hw=out_hw, surface_smooth_sigma=2.0)
             if wname == "w028" and nm == "sheetlock_CTm7":
                 write_surface_volume_ome_zarr(OUT_DIR / "pherc0139_w028_ink_demo_sv.zarr", sv, voxel_um=9.362, slice_step=1.0)
             ik = predict_ink_map(sv, model, dev, layer_start=6, stride=64)
@@ -951,6 +970,14 @@ def run_large_scale_256sl_and_ink_recovery(
             mh = compute_ink_metrics(ik, ink_gt, mask=hole_px)
             mf_mo = compute_ink_metrics(ik_mo, ink_gt_mo)
             mh_mo = compute_ink_metrics(ik_mo, ink_gt_mo, mask=hole_px)
+            c2_mean_r[nm].append(mh_mo["pearson_r"])
+
+            # Raw unfaired (sigma=0.0, ablation)
+            sv_raw = render_surface_volume_cyl(ct_box, frame, arr[k_target], origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=ns, out_hw=out_hw, surface_smooth_sigma=0.0)
+            ik_raw_mo = predict_ink_map_multioffset(sv_raw, model, dev, layer_starts=(4, 6, 8), stride=64)
+            mh_raw_mo = compute_ink_metrics(ik_raw_mo, ink_gt_raw_mo, mask=hole_px)
+            raw_mean_r[nm].append(mh_raw_mo["pearson_r"])
+
             e_all = float(np.nanmean(np.abs(arr[k_target] - gt_kzt[k_target])))
             e_hol = float(np.nanmean(np.abs(arr[k_target, :, t0h:t1h] - gt_kzt[k_target, :, t0h:t1h])))
             sb_hol = float(np.nanmedian(arr[k_target, :, t0h:t1h] - gt_kzt[k_target, :, t0h:t1h]))
@@ -962,11 +989,19 @@ def run_large_scale_256sl_and_ink_recovery(
                 "hole": mh,
                 "full_multioffset": mf_mo,
                 "hole_multioffset": mh_mo,
+                "hole_multioffset_raw_sigma0": mh_raw_mo,
             }
         wrap_results[wname] = w_entry
-        print(f"  {wname} (ns={ns:+.0f}):")
+        print(f"  {wname} (ns={ns:+.0f}, C2 sigma=2.0):")
         for nm, md in w_entry["methods"].items():
-            print(f"    {nm:21s} | geo={md['geo_mae_vx']:5.2f} hole={md['hole_mae_vx']:5.2f} (s={md['hole_med_signed_vx']:+5.2f}) | ls6 r={md['hole']['pearson_r']:+.3f} | mo(4,6,8) r={md['hole_multioffset']['pearson_r']:+.3f} auc={md['hole_multioffset']['auroc']:.3f}")
+            print(f"    {nm:21s} | geo={md['geo_mae_vx']:5.2f} hole={md['hole_mae_vx']:5.2f} | C2 mo r={md['hole_multioffset']['pearson_r']:+.3f} auc={md['hole_multioffset']['auroc']:.3f} | raw r={md['hole_multioffset_raw_sigma0']['pearson_r']:+.3f}")
+
+    fairing_summary = {
+        "raw_sigma0_mean_hole_r_w026_w029": {nm: round(float(np.mean(vs)), 4) for nm, vs in raw_mean_r.items()},
+        "c2_sigma2_mean_hole_r_w026_w029": {nm: round(float(np.mean(vs)), 4) for nm, vs in c2_mean_r.items()},
+    }
+    print(f"  4-wrap mean HOLE r (raw sigma=0.0): {fairing_summary['raw_sigma0_mean_hole_r_w026_w029']}")
+    print(f"  4-wrap mean HOLE r (C2  sigma=2.0): {fairing_summary['c2_sigma2_mean_hole_r_w026_w029']}")
 
     # Figure 6: Official ink_9um fidelity gate + PHerc0139 w028 & w029 hole-bridging ink recovery (multi-offset)
     fig = plt.figure(figsize=(15.4, 10.8))
@@ -1014,13 +1049,14 @@ def run_large_scale_256sl_and_ink_recovery(
             else:
                 ax.set_xticks([])
 
-    fig.suptitle("Official scrollprize/ink_9um (RTX 4060 FP16, Multi-Offset ls∈{4,6,8}) — Fidelity Gate & Hole Recovery", fontsize=13.2, fontweight="bold", y=0.985)
+    fig.suptitle("Official scrollprize/ink_9um (RTX 4060 FP16, C²-Faired σ=2.0, Multi-Offset ls∈{4,6,8})", fontsize=13.0, fontweight="bold", y=0.985)
     fig.savefig(FIG_DIR / "fig6_ink_recovery_proof.png", dpi=170, bbox_inches="tight")
     plt.close(fig)
 
     ink_metrics = {
         "model": "scrollprize/ink_9um (hybrid_3d2d-seed43/step-020000.pth, MIT, strict=True)",
         "device": dev_name,
+        "surface_smooth_sigma_primary": 2.0,
         "official_sv_crop_inference_s": round(t_off_s, 3),
         "inference_windows": {
             "single": {"layer_start": 6, "input_depth": 17, "norm_scope": "patch", "blend": "hann", "tile_size": 128, "stride": 64},
@@ -1033,7 +1069,10 @@ def run_large_scale_256sl_and_ink_recovery(
             "sheetlock_renderer_mid_ct_pearson_r": round(gate_ct_r, 4),
             "sheetlock_renderer_vs_official_tif_ls6": gate_rerender,
             "sheetlock_renderer_vs_official_tif_multioffset": gate_rerender_mo,
+            "sheetlock_renderer_c2_mid_ct_pearson_r": round(gate_ct_r_c2, 4),
+            "sheetlock_renderer_c2_vs_official_tif_multioffset": gate_rerender_c2_mo,
         },
+        "fairing_ablation_summary": fairing_summary,
         "pherc0139_256sl_hole_recovery": {
             "hole_box_t_r": [t0h, t1h, r0h, r1h],
             "stack_crossings": stack_crossings,
@@ -1177,7 +1216,7 @@ def main() -> None:
     )
 
     results = {
-        "version": "0.5.0",
+        "version": "0.6.0",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "benchmarks": {
             "pherc0139_r1": r1_met,

@@ -151,7 +151,14 @@ def _cmd_solve(args: argparse.Namespace) -> None:
             p = write_tifxyz(out_dir / f"sheet_{k:02d}.tifxyz", x, y, z, scale=scale)
         audits.append(validate_tifxyz_vc_reader(p))
         if args.export_surface_volume:
-            sv = render_surface_volume_cyl(ct_vol, frame, r_sol[k], num_slices=28, slice_step=1.0)
+            sv = render_surface_volume_cyl(
+                ct_vol,
+                frame,
+                r_sol[k],
+                num_slices=28,
+                slice_step=1.0,
+                surface_smooth_sigma=args.surface_smooth_sigma,
+            )
             write_surface_volume_ome_zarr(out_dir / f"sheet_{k:02d}_sv.zarr", sv)
 
     if ct_cyl is not None:
@@ -242,7 +249,14 @@ def _cmd_repair(args: argparse.Namespace) -> None:
             x, y, z, scale = frame.surface_to_tifxyz_grid(r_rep[k], grid_step_vx=args.grid_step)
             write_tifxyz(out_dir / f"repaired_{k:02d}.tifxyz", x, y, z, scale=scale)
         if args.export_surface_volume:
-            sv = render_surface_volume_cyl(ct_vol, frame, r_rep[k], num_slices=28, slice_step=1.0)
+            sv = render_surface_volume_cyl(
+                ct_vol,
+                frame,
+                r_rep[k],
+                num_slices=28,
+                slice_step=1.0,
+                surface_smooth_sigma=args.surface_smooth_sigma,
+            )
             write_surface_volume_ome_zarr(out_dir / f"repaired_{k:02d}_sv.zarr", sv)
     print(f"Repaired {len(meshes)} meshes -> {out_dir}")
 
@@ -283,6 +297,7 @@ def main(argv=None) -> None:
     p_solve.add_argument("--no-align-ct-lag", action="store_true", help="Disable blind CT-to-surface sub-voxel radial phase alignment.")
     p_solve.add_argument("--detect-tears", action="store_true", help="Write physical air-tear/void validity mask into tifxyz mask.tif.")
     p_solve.add_argument("--export-surface-volume", action="store_true", help="Also write 28-layer OME-Zarr surface volumes.")
+    p_solve.add_argument("--surface-smooth-sigma", type=float, default=2.0, help="C2 Gaussian fairing sigma for surface-volume rendering.")
     p_solve.add_argument("--w-surf", type=float, default=1.0)
     p_solve.add_argument("--w-ct", type=float, default=0.35)
     p_solve.add_argument("--delta-theta", type=int, default=3)
@@ -316,6 +331,7 @@ def main(argv=None) -> None:
     p_rep.add_argument("--no-align-ct-lag", action="store_true")
     p_rep.add_argument("--detect-tears", action="store_true")
     p_rep.add_argument("--export-surface-volume", action="store_true")
+    p_rep.add_argument("--surface-smooth-sigma", type=float, default=2.0, help="C2 Gaussian fairing sigma for surface-volume rendering.")
     p_rep.add_argument("--w-surf", type=float, default=1.0)
     p_rep.add_argument("--w-ct", type=float, default=0.35)
     p_rep.add_argument("--anchor-weight", type=float, default=0.5)

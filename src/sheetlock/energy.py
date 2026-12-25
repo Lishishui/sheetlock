@@ -246,6 +246,23 @@ def estimate_macro_trend(
     return trend_zt.astype(np.float64)
 
 
+def estimate_radial_shear(ct_cyl: np.ndarray) -> float:
+    """Blindly quantify radial-pinch shear (P95 |trend_inner - trend_outer|) in voxels.
+
+    Splits the CT volume radially into inner and outer halves and measures how
+    strongly their macroscopic TLS slopes diverge. Parallel wrapped regions
+    typically score 12–34 vx, whereas severe pinching folds exceed 60 vx.
+    Zero ground-truth required.
+    """
+    Nr = ct_cyl.shape[2]
+    if Nr < 24:
+        return 0.0
+    half = Nr // 2
+    t_in = estimate_macro_trend(ct_cyl[:, :, :half])
+    t_out = estimate_macro_trend(ct_cyl[:, :, half:])
+    return float(np.percentile(np.abs(t_in - t_out), 95))
+
+
 def detrend_volume(
     vol_ztr: np.ndarray,
     trend_zt: np.ndarray,

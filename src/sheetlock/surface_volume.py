@@ -99,16 +99,22 @@ def render_surface_volume_cyl(
     slice_step: float = 1.0,
     normal_sign: float = 1.0,
     out_hw: Optional[Tuple[int, int]] = None,
+    surface_smooth_sigma: float = 2.0,
     normal_smooth_sigma: float = 1.0,
     order: int = 1,
 ) -> np.ndarray:
     """Render a `uint8` (num_slices, H, W) normal-offset surface volume from a cylindrical surface.
 
+    When `surface_smooth_sigma > 0`, applies gentle C² Gaussian fairing to `r_world`
+    before upsampling and normal computation (suppressing voxel-staircase ripples
+    that degrade 3D-stem ink detectors while preserving sheet geometry).
     When `out_hw` is None, chooses near-isotropic ~1.0 vx sampling along `z` and arc-length `r * dtheta`.
     Normals are consistently oriented relative to the outward radial unit vector `(0, sin(theta), cos(theta))`
     multiplied by `normal_sign`.
     """
-    r_world = frame.r_index_to_world(r_idx_zt)
+    r_world = frame.r_index_to_world(r_idx_zt).astype(np.float64, copy=False)
+    if float(surface_smooth_sigma) > 0.0:
+        r_world = gaussian_filter(r_world, sigma=float(surface_smooth_sigma), mode="nearest")
     if out_hw is None:
         mean_r = float(np.nanmedian(r_world))
         z_len = abs(float(frame.z_coords[-1] - frame.z_coords[0]))
@@ -160,6 +166,7 @@ def render_surface_volume_tifxyz(
     row_slice: Optional[Tuple[int, int]] = None,
     col_slice: Optional[Tuple[int, int]] = None,
     out_hw: Optional[Tuple[int, int]] = None,
+    surface_smooth_sigma: float = 0.0,
     normal_smooth_sigma: float = 1.0,
     order: int = 1,
 ) -> np.ndarray:
@@ -186,6 +193,11 @@ def render_surface_volume_tifxyz(
     xx = map_coordinates(x_m.astype(np.float64), coords, order=1, mode="nearest")
     yy = map_coordinates(y_m.astype(np.float64), coords, order=1, mode="nearest")
     zz = map_coordinates(z_m.astype(np.float64), coords, order=1, mode="nearest")
+    if float(surface_smooth_sigma) > 0.0:
+        ss = float(surface_smooth_sigma)
+        xx = gaussian_filter(xx, sigma=ss, mode="nearest")
+        yy = gaussian_filter(yy, sigma=ss, mode="nearest")
+        zz = gaussian_filter(zz, sigma=ss, mode="nearest")
 
     nz, ny, nx = _compute_unit_normals_zyx(zz, yy, xx, ref_zyx=None, smooth_sigma=normal_smooth_sigma)
     pad = int(math.ceil(0.5 * num_slices * abs(slice_step))) + 4

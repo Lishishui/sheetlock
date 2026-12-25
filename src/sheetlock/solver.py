@@ -659,6 +659,7 @@ def refine_subvoxel_coupled(
     extra_seeds: Optional[Dict[int, np.ndarray]] = None,
     z_pin_slices: Optional[Dict[int, np.ndarray]] = None,
     z_pin_weight: float = 0.0,
+    z_pin_weights_map: Optional[Dict[int, np.ndarray]] = None,
     couple_inter_sheet: bool = True,
 ) -> np.ndarray:
     """Continuous sub-voxel refinement of coupled sheets `(K, Nz, Nt)`.
@@ -739,7 +740,11 @@ def refine_subvoxel_coupled(
             for z_idx, z_arr in z_pin_slices.items():
                 zi = int(z_idx)
                 if 0 <= zi < Nz:
-                    g[:, zi, :] += z_pin_weight * (y[:, zi, :] - z_arr)
+                    wm = z_pin_weights_map.get(zi) if z_pin_weights_map else None
+                    if wm is not None:
+                        g[:, zi, :] += (z_pin_weight * wm) * (y[:, zi, :] - z_arr)
+                    else:
+                        g[:, zi, :] += z_pin_weight * (y[:, zi, :] - z_arr)
 
         # Lipschitz-safe step + ±1.5 vx sub-voxel trust region around Stage 1b topology
         step = np.clip(lr_eff * g, -0.5, 0.5)
@@ -805,6 +810,7 @@ def solve_multilayer_3d(
     detrend_pad: int = 12,
     z_pin_slices: Optional[Dict[int, np.ndarray]] = None,
     z_pin_weight: float = 12.0,
+    z_pin_weights_map: Optional[Dict[int, np.ndarray]] = None,
     max_coarse_nodes: int = 160_000,
     backend: str = "auto",
 ) -> np.ndarray:
@@ -846,6 +852,7 @@ def solve_multilayer_3d(
             extra_raw[tc] = a
 
     z_pin_raw: Dict[int, np.ndarray] = {}
+    z_pin_wmap: Dict[int, np.ndarray] = {}
     if z_pin_slices:
         for z_i, arr in z_pin_slices.items():
             zi = int(z_i)
@@ -855,6 +862,11 @@ def solve_multilayer_3d(
             if a.shape != (K, Nt):
                 raise ValueError(f"z_pin_slices[{zi}] shape {a.shape} != {(K, Nt)}")
             z_pin_raw[zi] = a
+            if z_pin_weights_map and zi in z_pin_weights_map:
+                wm = np.asarray(z_pin_weights_map[zi], dtype=np.float64)
+                if wm.shape != (K, Nt):
+                    raise ValueError(f"z_pin_weights_map[{zi}] shape {wm.shape} != {(K, Nt)}")
+                z_pin_wmap[zi] = np.clip(wm, 0.0, 1.0)
 
     # Optional detrending by macroscopic CT structure-tensor scroll curvature
     shift_zt: Optional[np.ndarray] = None
@@ -990,9 +1002,14 @@ def solve_multilayer_3d(
     if z_pin_work and float(z_pin_weight) > 0.0:
         for zi, z_arr in z_pin_work.items():
             j_c = int(np.argmin(np.abs(z_idx_c - zi)))
+            wm = z_pin_wmap.get(zi)
             for i, t_real in enumerate(t_idx_c):
                 sr_c = (z_arr[:, t_real, None] - r_offset_c) / float(cr)
-                cost_kstr_c[:, j_c, i, :] += (float(z_pin_weight) * float(cr)) * np.abs(rs_c - sr_c)
+                if wm is not None:
+                    w_col = (float(z_pin_weight) * float(cr)) * wm[:, t_real, None]
+                else:
+                    w_col = float(z_pin_weight) * float(cr)
+                cost_kstr_c[:, j_c, i, :] += w_col * np.abs(rs_c - sr_c)
 
     # Scale smoothness weights for both (ct, cz) stride and radial block factor cr
     lam_t_c = (float(lam_theta) / float(ct)) * float(cr)
@@ -1105,9 +1122,15 @@ def solve_multilayer_3d(
             for zi, z_arr in z_pin_work.items():
                 if zs <= zi < ze:
                     j_loc = zi - zs
-                    sub_cost[:, j_loc, :, :] += float(z_pin_weight) * np.abs(
-                        r_idx[:, j_loc, :, :].astype(np.float64) - z_arr[:, :, None]
-                    )
+                    wm = z_pin_wmap.get(zi)
+                    if wm is not None:
+                        sub_cost[:, j_loc, :, :] += (float(z_pin_weight) * wm[:, :, None]) * np.abs(
+                            r_idx[:, j_loc, :, :].astype(np.float64) - z_arr[:, :, None]
+                        )
+                    else:
+                        sub_cost[:, j_loc, :, :] += float(z_pin_weight) * np.abs(
+                            r_idx[:, j_loc, :, :].astype(np.float64) - z_arr[:, :, None]
+                        )
 
         if couple_inter_sheet and K > 1:
             sol_slab = _solve_mincut_graph(
@@ -1153,6 +1176,7 @@ def solve_multilayer_3d(
         extra_seeds=extra_work if extra_work else None,
         z_pin_slices=z_pin_work if z_pin_work else None,
         z_pin_weight=min(float(z_pin_weight), 4.0) if z_pin_work else 0.0,
+        z_pin_weights_map=z_pin_wmap if z_pin_wmap else None,
         couple_inter_sheet=couple_inter_sheet,
     )
 
@@ -1342,6 +1366,10 @@ def solve_tiled_z_3d(
     refine_iters: int = 80,
     trend_anchor_weight: float = 0.0,
     z_pin_weight: float = 15.0,
+    shear_gate: bool = False,
+    shear_gate_lo: float = 35.0,
+    shear_gate_hi: float = 60.0,
+    confidence_seam_pins: bool = True,
     backend: str = "auto",
     collect_gc: bool = True,
     resample_pad: int = 8,
@@ -1360,7 +1388,7 @@ def solve_tiled_z_3d(
     import time
 
     from sheetlock.cylindrical import CylindricalFrame
-    from sheetlock.energy import build_sheet_energy, estimate_macro_trend
+    from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_radial_shear
 
     t_start = time.perf_counter()
     Nz, Nt, Nr = frame.shape
@@ -1413,6 +1441,8 @@ def solve_tiled_z_3d(
     tile_io_s = 0.0
     tile_solve_s = 0.0
     tile_lags: list[float] = []
+    tile_shears: list[float] = []
+    tile_eff_tws: list[float] = []
     prev_ze = 0
 
     for t_idx, (zs, ze) in enumerate(tiles):
@@ -1445,18 +1475,45 @@ def solve_tiled_z_3d(
             tile_lags.append(
                 round(estimate_ct_surface_lag(compute_ct_sheetness(ct_cyl), np.clip(sn, 0.0, 1.0)), 3)
             )
-        trend_zt = estimate_macro_trend(ct_cyl) if float(trend_anchor_weight) > 0.0 else None
+        shear_p95 = estimate_radial_shear(ct_cyl)
+        if shear_gate and float(shear_gate_hi) > float(shear_gate_lo):
+            s_frac = float(np.clip((shear_p95 - float(shear_gate_lo)) / (float(shear_gate_hi) - float(shear_gate_lo)), 0.0, 1.0))
+        else:
+            s_frac = 0.0
+        eff_tw = float(trend_anchor_weight) * (1.0 - s_frac)
+        eff_lam_t = float(lam_theta) * (1.0 - s_frac) + min(float(lam_theta), 0.05) * s_frac
+        eff_lam_z = float(lam_z) * (1.0 - s_frac) + min(float(lam_z), 0.12) * s_frac
+        eff_dt = max(int(delta_theta), 2) if s_frac > 0.25 else int(delta_theta)
+        eff_dz = max(int(delta_z), 2) if s_frac > 0.25 else int(delta_z)
+        eff_pad = 48 if (shear_gate and s_frac > 0.25) else 12
+        tile_shears.append(round(shear_p95, 2))
+        tile_eff_tws.append(round(eff_tw, 4))
+
+        # Always compute trend_zt when detrending helps (even when eff_tw decays to 0 on pinches)
+        trend_zt = estimate_macro_trend(ct_cyl) if (float(trend_anchor_weight) > 0.0 or s_frac > 0.0) else None
 
         s_tile = seed_r_kz[:, zs:ze] if seed_r_kz is not None else None
         ex_tile = {tc: arr[:, zs:ze] for tc, arr in extra_seeds.items()} if extra_seeds else None
 
         z_pins: Optional[Dict[int, np.ndarray]] = None
+        z_pin_wmap: Optional[Dict[int, np.ndarray]] = None
         if t_idx > 0:
             ov_actual = prev_ze - zs
-            z_pins = {0: r_full[:, zs, :].copy()}
+            pin_locs = [0]
             if ov_actual >= 4:
-                mid_ov = ov_actual // 2
-                z_pins[mid_ov] = r_full[:, zs + mid_ov, :].copy()
+                pin_locs.append(ov_actual // 2)
+            z_pins = {pl: r_full[:, zs + pl, :].copy() for pl in pin_locs}
+            if confidence_seam_pins:
+                z_pin_wmap = {}
+                Nr_t = energy.shape[2]
+                t_idx_1d = np.arange(Nt, dtype=np.int32)[None, :]
+                for pl in pin_locs:
+                    r_prev = z_pins[pl]
+                    e_loc = np.zeros((K, Nt), dtype=np.float32)
+                    for off in (-2, -1, 0, 1, 2):
+                        rr = np.clip(np.rint(r_prev).astype(np.int32) + off, 0, Nr_t - 1)
+                        e_loc = np.maximum(e_loc, energy[pl, t_idx_1d, rr])
+                    z_pin_wmap[pl] = np.clip(e_loc / 0.30, 0.15, 1.0).astype(np.float64)
 
         r_tile = solve_multilayer_3d(
             energy,
@@ -1466,16 +1523,18 @@ def solve_tiled_z_3d(
             seed_r_kz=s_tile,
             seed_t=seed_t,
             extra_seeds=ex_tile,
-            delta_theta=delta_theta,
-            delta_z=delta_z,
-            lam_theta=lam_theta,
-            lam_z=lam_z,
+            delta_theta=eff_dt,
+            delta_z=eff_dz,
+            lam_theta=eff_lam_t,
+            lam_z=eff_lam_z,
             lam_coh=lam_coh,
             refine_iters=refine_iters,
             trend_zt=trend_zt,
-            trend_anchor_weight=trend_anchor_weight,
+            trend_anchor_weight=eff_tw,
+            detrend_pad=eff_pad,
             z_pin_slices=z_pins,
             z_pin_weight=z_pin_weight,
+            z_pin_weights_map=z_pin_wmap,
             backend=backend,
         )
         tile_solve_s += time.perf_counter() - t_sv0
@@ -1529,5 +1588,8 @@ def solve_tiled_z_3d(
         "min_tile_ws_mb": round(min(tile_ws_list), 1) if tile_ws_list else None,
         "max_tile_ws_mb": round(max(tile_ws_list), 1) if tile_ws_list else None,
         "tile_ct_lags_vx": tile_lags,
+        "tile_shear_p95_vx": tile_shears,
+        "tile_eff_trend_w": tile_eff_tws,
+        "confidence_seam_pins": bool(confidence_seam_pins),
     }
     return r_full, stats

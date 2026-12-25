@@ -105,7 +105,12 @@ def fill_seed_nans(gt_seed_kz: np.ndarray, fallback_val: float = 60.0) -> np.nda
     return out
 
 
-def evaluate_vs_gt(pred_kzt: np.ndarray, gt_kzt: np.ndarray, voxel_um: float = 9.362) -> dict:
+def evaluate_vs_gt(
+    pred_kzt: np.ndarray,
+    gt_kzt: np.ndarray,
+    voxel_um: float = 9.362,
+    nat_drop_mask: np.ndarray | None = None,
+) -> dict:
     K, Nz, Nt = gt_kzt.shape
     valid = np.isfinite(gt_kzt)
     abs_err = np.abs(pred_kzt - gt_kzt)
@@ -123,7 +128,7 @@ def evaluate_vs_gt(pred_kzt: np.ndarray, gt_kzt: np.ndarray, voxel_um: float = 9
             jumps += int(np.sum((dist_other < dist_self) & all_gt_fin))
             total_all_k += int(np.sum(all_gt_fin))
     gaps = np.diff(pred_kzt, axis=0)
-    return {
+    res = {
         "gt_coverage_pct": round(100.0 * float(np.mean(valid)), 2),
         "mae_vx": round(float(np.mean(vals)), 3),
         "mae_um": round(float(np.mean(vals) * voxel_um), 2),
@@ -132,11 +137,51 @@ def evaluate_vs_gt(pred_kzt: np.ndarray, gt_kzt: np.ndarray, voxel_um: float = 9
         "crossings": int(np.sum(gaps < 0.5)),
         "min_gap_vx": round(float(np.min(gaps)), 3),
     }
+    if nat_drop_mask is not None:
+        nm = nat_drop_mask & valid
+        if np.any(nm):
+            nv = abs_err[nm]
+            nj = 0; nt_tot = 0
+            for k in range(K):
+                nmk = nat_drop_mask[k] & all_gt_fin
+                if np.any(nmk):
+                    ds = np.abs(pred_kzt[k] - gt_kzt[k])
+                    do = np.min([np.abs(pred_kzt[k] - gt_kzt[j]) for j in range(K) if j != k], axis=0)
+                    nj += int(np.sum((do < ds) & nmk))
+                    nt_tot += int(np.sum(nmk))
+            res["natural_dropout_pct"] = round(100.0 * float(np.mean(nat_drop_mask[valid])), 2)
+            res["natural_dropout_mae_vx"] = round(float(np.mean(nv)), 3)
+            res["natural_dropout_p95_vx"] = round(float(np.percentile(nv, 95)), 3)
+            res["natural_dropout_jump_pct"] = round(100.0 * nj / max(nt_tot, 1), 2)
+    return res
+
+
+def compute_natural_dropout_mask(m7_vol: S3ZarrVolume, frame: CylindricalFrame, gt_kzt: np.ndarray, thresh: float = 20.0) -> np.ndarray:
+    """Compute boolean mask (K, Nz, Nt) where published m7 naturally drops < `thresh` within ±2 vx of GT."""
+    K, Nz, Nt = gt_kzt.shape
+    Nr = frame.shape[2]
+    nat_mask = np.zeros((K, Nz, Nt), dtype=bool)
+    for zs in range(0, Nz, 128):
+        ze = min(Nz, zs + 128)
+        sf = CylindricalFrame(frame.center_xy_fn, frame.z_coords[zs:ze], frame.theta_coords, frame.r_coords)
+        bz0, bz1, by0, by1, bx0, bx1 = sf.bounding_box_zyx(pad=8)
+        m7 = sf.resample_volume(m7_vol.read_box(bz0, bz1, by0, by1, bx0, bx1), (bz0, by0, bx0), order=1)
+        zz = np.arange(ze - zs, dtype=np.int32)[:, None]
+        tt = np.arange(Nt, dtype=np.int32)[None, :]
+        for k in range(K):
+            gk = gt_kzt[k, zs:ze]
+            g_int = np.clip(np.rint(np.where(np.isfinite(gk), gk, 0.0)).astype(np.int32), 0, Nr - 1)
+            loc = np.zeros((ze - zs, Nt), dtype=np.float32)
+            for off in (-2, -1, 0, 1, 2):
+                loc = np.maximum(loc, m7[zz, tt, np.clip(g_int + off, 0, Nr - 1)])
+            nat_mask[k, zs:ze] = (loc < float(thresh)) & np.isfinite(gk)
+        del m7
+    return nat_mask
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["48", "256", "1024"], required=True)
+    ap.add_argument("--mode", choices=["48", "256", "1024", "1024_baselines"], required=True)
     ap.add_argument("--tile-z", type=int, default=128)
     ap.add_argument("--overlap-z", type=int, default=16)
     ap.add_argument("--align-ct-lag", action="store_true", default=True)
@@ -174,6 +219,7 @@ def main() -> None:
         io_s = time.perf_counter() - t_io0
 
         gt_kzt = np.stack([frame.project_tifxyz_to_r_index(m) for m in meshes], axis=0)
+        nat_mask = compute_natural_dropout_mask(m7_vol, frame, gt_kzt, thresh=20.0)
         gt_gaps = np.diff(gt_kzt, axis=0)
         gf = gt_gaps[np.isfinite(gt_gaps)]
         _, dm, dx = estimate_sheet_spacing(ct_cyl, m7_cyl, r_min_lag=5, r_max_lag=28)
@@ -215,7 +261,79 @@ def main() -> None:
             "wall_s": round(io_s + solve_s, 2),
             "slices_per_s": round(frame.shape[0] / max(solve_s, 1e-6), 1),
             "peak_rss_mb": peak_rss,
-            **evaluate_vs_gt(sol, gt_kzt),
+            **evaluate_vs_gt(sol, gt_kzt, nat_drop_mask=nat_mask),
+        }
+    elif args.mode == "1024_baselines":
+        from sheetlock.baselines import solve_greedy_ridge, solve_independent_optimal
+        from sheetlock.energy import estimate_radial_shear
+
+        Nz = frame.shape[0]
+        gt_kzt = np.empty((K, Nz, ntheta), dtype=np.float64)
+        for zs in range(0, Nz, 256):
+            ze = min(Nz, zs + 256)
+            sf = CylindricalFrame(frame.center_xy_fn, frame.z_coords[zs:ze], frame.theta_coords, frame.r_coords)
+            for k in range(K):
+                gt_kzt[k, zs:ze, :] = sf.project_tifxyz_to_r_index(meshes[k])
+        nat_mask = compute_natural_dropout_mask(m7_vol, frame, gt_kzt, thresh=20.0)
+        seed_r = fill_seed_nans(gt_kzt[:, :, 0])
+
+        # Exact same tile schedule as solve_tiled_z_3d
+        tiles: list[tuple[int, int]] = []
+        stride = max(1, args.tile_z - args.overlap_z)
+        zs = 0
+        while True:
+            ze = zs + args.tile_z
+            if ze >= Nz:
+                zs = max(0, Nz - args.tile_z)
+                if not tiles or tiles[-1] != (zs, Nz):
+                    tiles.append((zs, Nz))
+                break
+            tiles.append((zs, ze))
+            zs += stride
+
+        sol_g = np.empty((K, Nz, ntheta), dtype=np.float64)
+        sol_i = np.empty((K, Nz, ntheta), dtype=np.float64)
+        t_g = 0.0
+        t_i = 0.0
+        prev_ze = 0
+        for t_idx, (zs, ze) in enumerate(tiles):
+            sf = CylindricalFrame(frame.center_xy_fn, frame.z_coords[zs:ze], frame.theta_coords, frame.r_coords)
+            bz0, bz1, by0, by1, bx0, bx1 = sf.bounding_box_zyx(pad=8)
+            ct_t = sf.resample_volume(ct_vol.read_box(bz0, bz1, by0, by1, bx0, bx1), (bz0, by0, bx0), order=1)
+            m7_t = sf.resample_volume(m7_vol.read_box(bz0, bz1, by0, by1, bx0, bx1), (bz0, by0, bx0), order=1)
+            e_t = build_sheet_energy(ct_t, m7_t, w_surf=1.0, w_ct=0.35, align_ct_lag=args.align_ct_lag)
+            tr_t = estimate_macro_trend(ct_t)
+            tg0 = time.perf_counter()
+            rg = solve_greedy_ridge(e_t, seed_r[:, zs:ze], seed_t=0, delta_theta=2)
+            t_g += time.perf_counter() - tg0
+            ti0 = time.perf_counter()
+            ri = solve_independent_optimal(
+                e_t, seed_r[:, zs:ze], seed_t=0, delta_theta=1, delta_z=1,
+                lam_theta=0.18, lam_z=0.25, trend_zt=tr_t, trend_anchor_weight=TREND_ANCHOR_W,
+                backend="auto",
+            )
+            t_i += time.perf_counter() - ti0
+            if t_idx == 0:
+                sol_g[:, zs:ze] = rg
+                sol_i[:, zs:ze] = ri
+            else:
+                ov = prev_ze - zs
+                alpha = np.linspace(0.0, 1.0, ov, dtype=np.float64)[None, :, None]
+                sol_g[:, zs:prev_ze] = (1.0 - alpha) * sol_g[:, zs:prev_ze] + alpha * rg[:, :ov]
+                sol_i[:, zs:prev_ze] = (1.0 - alpha) * sol_i[:, zs:prev_ze] + alpha * ri[:, :ov]
+                sol_g[:, prev_ze:ze] = rg[:, ov:]
+                sol_i[:, prev_ze:ze] = ri[:, ov:]
+            prev_ze = ze
+            del ct_t, m7_t, e_t, tr_t, rg, ri
+
+        metrics = {
+            "mode": "1024_baselines",
+            "volume_shape_ztr": list(frame.shape),
+            "z_range": [z0, z1],
+            "methods": {
+                "greedy_ridge": {**evaluate_vs_gt(sol_g, gt_kzt, nat_drop_mask=nat_mask), "solve_s": round(t_g, 2)},
+                "independent_optimal": {**evaluate_vs_gt(sol_i, gt_kzt, nat_drop_mask=nat_mask), "solve_s": round(t_i, 2)},
+            },
         }
     else:
         # Project GT per z-tile cleanly (avoids allocating full-stack 3D CT/m7 at once!)
@@ -225,6 +343,7 @@ def main() -> None:
             sf = CylindricalFrame(frame.center_xy_fn, frame.z_coords[zs:ze], frame.theta_coords, frame.r_coords)
             for k in range(K):
                 gt_kzt[k, zs:ze, :] = sf.project_tifxyz_to_r_index(meshes[k])
+        nat_mask = compute_natural_dropout_mask(m7_vol, frame, gt_kzt, thresh=20.0)
         gt_gaps = np.diff(gt_kzt, axis=0)
         gf = gt_gaps[np.isfinite(gt_gaps)]
         # Estimate spacing from a tiny 32-slice probe
@@ -329,7 +448,7 @@ def main() -> None:
                 "max_abs_scale_dev_col": max(abs(a["scale_dev_col"]) for a in audits if a["scale_dev_col"] is not None),
                 "max_abs_scale_dev_row": max(abs(a["scale_dev_row"]) for a in audits if a["scale_dev_row"] is not None),
             },
-            **evaluate_vs_gt(sol, gt_kzt),
+            **evaluate_vs_gt(sol, gt_kzt, nat_drop_mask=nat_mask),
         }
 
     out_p = Path(args.out_json)

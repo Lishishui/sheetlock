@@ -171,10 +171,10 @@ def build_fig8_streaming_1024(b48: dict, b256: dict, b1024: dict, npz_path: Path
     ax_sl = fig.add_subplot(gs[0, 1])
     ax_sl.imshow(_norm_img(flat_sl), cmap="gray", aspect="auto")
     ax_sl.set_title(
-        f"sheetlock v0.5.0 streaming (tile_z=128, ov=16)\n"
+        f"sheetlock v0.6.0 streaming (conf-seam, tile=128)\n"
         f"MAE {b1024['mae_vx']:.2f} vx, {b1024['crossings']} cross, "
-        f"max seam {b1024['streaming_stats']['max_seam_diff_vx']:.2f} vx",
-        fontsize=9.8, fontweight="bold",
+        f"nat-drop {b1024.get('natural_dropout_mae_vx', 0.0):.2f} vx",
+        fontsize=9.6, fontweight="bold",
     )
     ax_sl.set_xlabel("theta index (~46° arc)")
     ax_sl.set_yticks([])
@@ -226,7 +226,7 @@ def build_fig8_streaming_1024(b48: dict, b256: dict, b1024: dict, npz_path: Path
     ax_mem.set_ylim(0, max(rss) * 1.28)
     ax_mem.grid(axis="y", linestyle=":", alpha=0.5)
 
-    fig.suptitle("PHerc. 0139 (9.362 µm) — 1,024-Slice Constant-Memory Streaming Unwrapping (v0.5.0)", fontsize=13.5, fontweight="bold", y=0.985)
+    fig.suptitle("PHerc. 0139 (9.362 µm) — 1,024-Slice Constant-Memory Streaming Unwrapping (v0.6.0)", fontsize=13.3, fontweight="bold", y=0.985)
     fig.savefig(FIG_DIR / "fig8_streaming_1024slices.png", dpi=170, bbox_inches="tight")
     plt.close(fig)
 
@@ -347,15 +347,25 @@ def main() -> None:
     assert tear_audit["valid_count"] < x.size, "expected some vertices masked invalid in tear!"
     print(f"  Intact w028 valid_pct={intact_valid_pct:.2f}% | Tear-masked valid={tear_audit['valid_count']}/{x.size} ({100.0*tear_audit['valid_count']/x.size:.1f}%) | scale_dev={tear_audit['scale_dev_col']}, {tear_audit['scale_dev_row']}")
 
-    # 2. Official C++ VC3D 54e1f07 CLI verification
+    # 2. Official C++ VC3D 54e1f07 CLI verification (incl. ALL 6 1024-slice wraps!)
     print("\n=== Official C++ VC3D 54e1f07 Verification ===")
-    obj_r1 = _run_vc_tifxyz2obj(OUT_DIR / "pherc0139_r1_sheetlock" / "w028_sheetlock.tifxyz", work / "w028_r1_v050.obj")
-    obj_256 = _run_vc_tifxyz2obj(OUT_DIR / "pherc0139_256sl_sheetlock" / "w028_256sl_sheetlock.tifxyz", work / "w028_256sl_v050.obj")
-    obj_1024 = _run_vc_tifxyz2obj(OUT_DIR / "pherc0139_1024sl_streaming" / "w028_1024sl_sheetlock.tifxyz", work / "w028_1024sl_v050.obj")
-    obj_tear = _run_vc_tifxyz2obj(tear_dir, work / "w028_tear_masked_v050.obj")
-    for lbl, r in [("r1", obj_r1), ("256sl", obj_256), ("1024sl", obj_1024), ("tear", obj_tear)]:
-        print(f"  vc_tifxyz2obj [{lbl:6s}] exit={r['exit_code']} verts={r['vertices']} faces={r['faces']} ({r['runtime_s']}s)")
+    obj_r1 = _run_vc_tifxyz2obj(OUT_DIR / "pherc0139_r1_sheetlock" / "w028_sheetlock.tifxyz", work / "w028_r1_v060.obj")
+    obj_256 = _run_vc_tifxyz2obj(OUT_DIR / "pherc0139_256sl_sheetlock" / "w028_256sl_sheetlock.tifxyz", work / "w028_256sl_v060.obj")
+    obj_1024_all = {}
+    for w_i in range(25, 31):
+        wn = f"w{w_i:03d}"
+        res_w = _run_vc_tifxyz2obj(
+            OUT_DIR / "pherc0139_1024sl_streaming" / f"{wn}_1024sl_sheetlock.tifxyz",
+            work / f"{wn}_1024sl_v060.obj",
+        )
+        obj_1024_all[wn] = res_w
+        assert res_w["exit_code"] == 0, f"vc_tifxyz2obj failed on 1024sl {wn}: {res_w['stderr']}"
+    obj_1024 = obj_1024_all["w028"]
+    obj_tear = _run_vc_tifxyz2obj(tear_dir, work / "w028_tear_masked_v060.obj")
+    for lbl, r in [("r1", obj_r1), ("256sl", obj_256), ("1024sl_w028", obj_1024), ("tear", obj_tear)]:
+        print(f"  vc_tifxyz2obj [{lbl:11s}] exit={r['exit_code']} verts={r['vertices']} faces={r['faces']} ({r['runtime_s']}s)")
         assert r["exit_code"] == 0, f"vc_tifxyz2obj failed on {lbl}: {r['stderr']}"
+    print(f"  vc_tifxyz2obj [1024sl ALL 6] exit=0 count=6/6 total_faces={sum(v['faces'] for v in obj_1024_all.values())}")
     assert obj_tear["faces"] < obj_256["faces"], f"expected tear faces < intact faces ({obj_tear['faces']} vs {obj_256['faces']})"
 
     rend_intact = _run_vc_render(OUT_DIR / "pherc0139_256sl_sheetlock" / "w028_256sl_sheetlock.tifxyz", work / "w028_256sl_render_v050", num_slices=5)
@@ -386,10 +396,13 @@ def main() -> None:
     print(f"  Saved {FIG_DIR / 'fig8_streaming_1024slices.png'}")
 
     # 4. Merge into benchmarks/results.json
+    b1024_base_p = SCRATCH / "bench_1024_baselines.json"
+    b1024_base = json.loads(b1024_base_p.read_text(encoding="utf-8")) if b1024_base_p.is_file() else None
     results = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
-    results["version"] = "0.5.0"
+    results["version"] = "0.6.0"
     results["benchmarks"]["pherc0139_streaming_1024sl"] = {
         **b1024,
+        "baselines_1024sl": b1024_base["methods"] if b1024_base else None,
         "clean_subprocess_scaling": {
             "48sl_monolithic": {"peak_rss_mb": b48["peak_rss_mb"], "solve_s": b48["solve_s"], "io_s": b48["io_s"], "mae_vx": b48["mae_vx"], "crossings": b48["crossings"]},
             "256sl_monolithic": {"peak_rss_mb": b256["peak_rss_mb"], "solve_s": b256["solve_s"], "io_s": b256["io_s"], "mae_vx": b256["mae_vx"], "crossings": b256["crossings"]},
@@ -406,7 +419,7 @@ def main() -> None:
         "vc_tifxyz2obj": {
             "r1_w028": obj_r1,
             "sl256_w028": obj_256,
-            "sl1024_w028": obj_1024,
+            "sl1024_all_6_wraps": obj_1024_all,
             "sl256_w028_tear_masked": obj_tear,
         },
         "vc_render_tifxyz_strict_scale": {
