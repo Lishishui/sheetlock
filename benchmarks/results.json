@@ -1,6 +1,6 @@
 {
-  "version": "0.3.0",
-  "generated_at": "2026-12-25T10:49:20Z",
+  "version": "0.4.0",
+  "generated_at": "2026-12-25T14:39:54Z",
   "benchmarks": {
     "pherc0139_r1": {
       "region": "PHerc0139_R1_compressed",
@@ -22,6 +22,11 @@
       "ct_trend_corr": 0.9981,
       "ct_trend_end_drift_vx": -20.0,
       "gt_end_drift_vx": -18.94,
+      "backend_timings": {
+        "auto_s": 3.41,
+        "scipy_s": 4.26,
+        "maxflow_s": 5.67
+      },
       "methods": {
         "greedy_ridge": {
           "mae_vx": 4.313,
@@ -30,7 +35,7 @@
           "sheet_jump_rate_pct": 23.98,
           "crossings": 13893,
           "min_gap_vx": 0.0,
-          "runtime_s": 0.1
+          "runtime_s": 0.09
         },
         "independent_optimal": {
           "mae_vx": 3.072,
@@ -39,19 +44,26 @@
           "sheet_jump_rate_pct": 19.38,
           "crossings": 11231,
           "min_gap_vx": -0.002,
-          "runtime_s": 1.99
+          "runtime_s": 1.13
         },
         "sheetlock": {
           "mae_vx": 3.052,
           "mae_um": 28.57,
-          "p95_vx": 9.627,
-          "sheet_jump_rate_pct": 14.23,
+          "p95_vx": 9.623,
+          "sheet_jump_rate_pct": 14.19,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "runtime_s": 40.29
+          "runtime_s": 3.41
         }
       },
-      "exported_tifxyz_dir": "outputs\\pherc0139_r1_sheetlock"
+      "exported_tifxyz_dir": "outputs\\pherc0139_r1_sheetlock",
+      "vc_reader_audit": {
+        "all_valid": true,
+        "num_meshes": 6,
+        "has_mask": true,
+        "max_abs_scale_dev_col": 1e-05,
+        "max_abs_scale_dev_row": 0.0
+      }
     },
     "pherc0139_r2": {
       "region": "PHerc0139_R2_pinch",
@@ -73,6 +85,9 @@
       "ct_trend_corr": 0.9587,
       "ct_trend_end_drift_vx": -10.1,
       "gt_end_drift_vx": -13.27,
+      "backend_timings": {
+        "auto_s": 3.08
+      },
       "methods": {
         "greedy_ridge": {
           "mae_vx": 4.168,
@@ -81,7 +96,7 @@
           "sheet_jump_rate_pct": 25.22,
           "crossings": 16469,
           "min_gap_vx": 0.0,
-          "runtime_s": 0.12
+          "runtime_s": 0.09
         },
         "independent_optimal": {
           "mae_vx": 3.813,
@@ -90,16 +105,16 @@
           "sheet_jump_rate_pct": 23.91,
           "crossings": 16843,
           "min_gap_vx": -0.003,
-          "runtime_s": 1.87
+          "runtime_s": 0.99
         },
         "sheetlock": {
-          "mae_vx": 2.391,
-          "mae_um": 22.38,
-          "p95_vx": 10.267,
-          "sheet_jump_rate_pct": 8.14,
+          "mae_vx": 2.39,
+          "mae_um": 22.37,
+          "p95_vx": 10.274,
+          "sheet_jump_rate_pct": 8.15,
           "crossings": 0,
           "min_gap_vx": 7.0,
-          "runtime_s": 39.08
+          "runtime_s": 3.08
         }
       }
     },
@@ -135,28 +150,28 @@
           "sheet_jump_rate_pct": 34.47,
           "crossings": 16448,
           "min_gap_vx": -0.022,
-          "hole_mae_vx": 15.615,
+          "hole_mae_vx": 15.616,
           "hole_p95_vx": 25.457
         },
         "sheetlock_m7only": {
-          "mae_vx": 4.564,
-          "mae_um": 42.73,
-          "p95_vx": 14.889,
-          "sheet_jump_rate_pct": 21.22,
+          "mae_vx": 4.565,
+          "mae_um": 42.74,
+          "p95_vx": 14.892,
+          "sheet_jump_rate_pct": 21.24,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "hole_mae_vx": 9.223,
-          "hole_p95_vx": 19.961
+          "hole_mae_vx": 9.232,
+          "hole_p95_vx": 19.955
         },
         "sheetlock_ct_m7": {
-          "mae_vx": 4.441,
-          "mae_um": 41.57,
-          "p95_vx": 14.492,
-          "sheet_jump_rate_pct": 20.52,
+          "mae_vx": 4.443,
+          "mae_um": 41.59,
+          "p95_vx": 14.494,
+          "sheet_jump_rate_pct": 20.51,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "hole_mae_vx": 8.258,
-          "hole_p95_vx": 19.664
+          "hole_mae_vx": 8.267,
+          "hole_p95_vx": 19.674
         }
       }
     },
@@ -176,36 +191,36 @@
           "sheet_jump_rate_pct": 27.35,
           "crossings": 11164,
           "min_gap_vx": -0.002,
-          "runtime_s": 1.99
+          "runtime_s": 1.11
         },
         "sheetlock_intact": {
-          "mae_vx": 3.121,
+          "mae_vx": 3.12,
           "mae_um": 29.21,
-          "p95_vx": 9.152,
-          "sheet_jump_rate_pct": 16.14,
+          "p95_vx": 9.151,
+          "sheet_jump_rate_pct": 16.13,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "runtime_s": 40.28
+          "runtime_s": 3.23
         },
         "independent_hole_ct_m7": {
           "mae_vx": 5.241,
           "mae_um": 49.06,
           "p95_vx": 19.616,
           "sheet_jump_rate_pct": 32.96,
-          "crossings": 13081,
+          "crossings": 13083,
           "min_gap_vx": -0.002,
-          "hole_mae_vx": 11.016,
+          "hole_mae_vx": 11.017,
           "hole_p95_vx": 21.971
         },
         "sheetlock_hole_ct_m7": {
-          "mae_vx": 4.983,
-          "mae_um": 46.65,
+          "mae_vx": 4.985,
+          "mae_um": 46.67,
           "p95_vx": 15.987,
-          "sheet_jump_rate_pct": 23.9,
+          "sheet_jump_rate_pct": 23.86,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "hole_mae_vx": 9.885,
-          "hole_p95_vx": 20.883
+          "hole_mae_vx": 9.886,
+          "hole_p95_vx": 20.854
         }
       }
     },
@@ -221,7 +236,12 @@
       "matched_sheet_idx": 2,
       "d_sheet_est_vx": 21.0,
       "d_min_used": 10,
-      "d_max_used": 35,
+      "d_max_used": [
+        35,
+        35,
+        154,
+        35
+      ],
       "methods": {
         "greedy_ridge": {
           "target_mae_vx": 11.303,
@@ -236,11 +256,17 @@
           "crossings": 10075
         },
         "sheetlock": {
-          "target_mae_vx": 12.811,
-          "target_mae_um": 119.94,
-          "target_p95_vx": 28.141,
+          "target_mae_vx": 8.548,
+          "target_mae_um": 80.02,
+          "target_p95_vx": 21.75,
           "crossings": 0
         }
+      },
+      "vc_reader_audit": {
+        "all_valid": true,
+        "num_meshes": 5,
+        "max_abs_scale_dev_col": 1e-05,
+        "max_abs_scale_dev_row": 4e-05
       }
     },
     "pherc0332_auto_seed": {
@@ -267,16 +293,357 @@
           "mean_energy": 0.812
         },
         "independent_optimal": {
-          "crossings": 44217,
+          "crossings": 44223,
           "min_gap_vx": -0.03,
-          "gap_std_vx": 3.22,
+          "gap_std_vx": 3.23,
           "mean_energy": 0.499
         },
         "sheetlock": {
           "crossings": 0,
           "min_gap_vx": 7.0,
-          "gap_std_vx": 2.47,
+          "gap_std_vx": 2.46,
           "mean_energy": 0.292
+        }
+      }
+    },
+    "pherc0139_large_scale_256sl": {
+      "region": "PHerc0139_256sl_w025_w030",
+      "volume_shape_ztr": [
+        256,
+        256,
+        180
+      ],
+      "voxel_um": 9.362,
+      "num_sheets": 6,
+      "d_min_used": 4,
+      "d_max_used": 27,
+      "peak_rss_mb": 1634.5,
+      "methods": {
+        "greedy_ridge": {
+          "mae_vx": 3.077,
+          "mae_um": 28.81,
+          "p95_vx": 11.618,
+          "sheet_jump_rate_pct": 24.33,
+          "crossings": 87020,
+          "min_gap_vx": 0.0,
+          "runtime_s": 0.5,
+          "slices_per_s": 511.7
+        },
+        "independent_optimal": {
+          "mae_vx": 3.355,
+          "mae_um": 31.41,
+          "p95_vx": 11.816,
+          "sheet_jump_rate_pct": 21.29,
+          "crossings": 58848,
+          "min_gap_vx": -0.004,
+          "runtime_s": 7.11,
+          "slices_per_s": 36.0
+        },
+        "sheetlock": {
+          "mae_vx": 3.42,
+          "mae_um": 32.01,
+          "p95_vx": 11.544,
+          "sheet_jump_rate_pct": 18.67,
+          "crossings": 0,
+          "min_gap_vx": 4.0,
+          "runtime_s": 15.36,
+          "slices_per_s": 16.7
+        }
+      },
+      "vc_reader_audit": {
+        "all_valid": true,
+        "num_meshes": 6,
+        "max_abs_scale_dev_col": 1e-05,
+        "max_abs_scale_dev_row": 2e-05
+      }
+    },
+    "ink_9um_fidelity_and_recovery": {
+      "model": "scrollprize/ink_9um (hybrid_3d2d-seed43/step-020000.pth, MIT, strict=True)",
+      "device": "cpu",
+      "inference_window": {
+        "layer_start": 6,
+        "input_depth": 17,
+        "norm_scope": "patch",
+        "blend": "hann",
+        "tile_size": 128,
+        "stride": 64
+      },
+      "fidelity_gate_pherc0211_crop1711": {
+        "official_sv_vs_official_tif": {
+          "pearson_r": 0.9519,
+          "dice_f1": 0.8372,
+          "auroc": 0.978
+        },
+        "sheetlock_renderer_mid_ct_pearson_r": 0.9439,
+        "sheetlock_renderer_vs_official_tif": {
+          "pearson_r": 0.9093,
+          "dice_f1": 0.7611,
+          "auroc": 0.9678
+        }
+      },
+      "pherc0139_256sl_hole_recovery": {
+        "hole_box_t_r": [
+          96,
+          160,
+          0,
+          78
+        ],
+        "stack_crossings": {
+          "greedy_m7": 203095,
+          "indep_m7": 46222,
+          "indep_CTm7": 49285,
+          "sheetlock_CTm7": 0
+        },
+        "exported_ome_zarr": "outputs\\pherc0139_w028_ink_demo_sv.zarr",
+        "wraps": {
+          "w026": {
+            "normal_sign": -1.0,
+            "gt_contrast_p98_p50": 0.314,
+            "methods": {
+              "greedy_m7": {
+                "geo_mae_vx": 16.139,
+                "hole_mae_vx": 23.982,
+                "full": {
+                  "pearson_r": 0.3178,
+                  "dice_f1": 0.3249,
+                  "auroc": 0.611
+                },
+                "hole": {
+                  "pearson_r": 0.5069,
+                  "dice_f1": 0.5683,
+                  "auroc": 0.8269
+                }
+              },
+              "indep_m7": {
+                "geo_mae_vx": 2.825,
+                "hole_mae_vx": 4.833,
+                "full": {
+                  "pearson_r": 0.5584,
+                  "dice_f1": 0.4618,
+                  "auroc": 0.7853
+                },
+                "hole": {
+                  "pearson_r": 0.183,
+                  "dice_f1": 0.2619,
+                  "auroc": 0.6943
+                }
+              },
+              "indep_CTm7": {
+                "geo_mae_vx": 2.536,
+                "hole_mae_vx": 3.658,
+                "full": {
+                  "pearson_r": 0.3504,
+                  "dice_f1": 0.4206,
+                  "auroc": 0.6779
+                },
+                "hole": {
+                  "pearson_r": -0.063,
+                  "dice_f1": 0.0271,
+                  "auroc": 0.3926
+                }
+              },
+              "sheetlock_CTm7": {
+                "geo_mae_vx": 3.093,
+                "hole_mae_vx": 4.252,
+                "full": {
+                  "pearson_r": 0.1116,
+                  "dice_f1": 0.2108,
+                  "auroc": 0.488
+                },
+                "hole": {
+                  "pearson_r": -0.0857,
+                  "dice_f1": 0.0374,
+                  "auroc": 0.4008
+                }
+              }
+            }
+          },
+          "w027": {
+            "normal_sign": -1.0,
+            "gt_contrast_p98_p50": 0.3374,
+            "methods": {
+              "greedy_m7": {
+                "geo_mae_vx": 21.849,
+                "hole_mae_vx": 29.059,
+                "full": {
+                  "pearson_r": 0.0532,
+                  "dice_f1": 0.1714,
+                  "auroc": 0.5764
+                },
+                "hole": {
+                  "pearson_r": 0.028,
+                  "dice_f1": 0.1642,
+                  "auroc": 0.5163
+                }
+              },
+              "indep_m7": {
+                "geo_mae_vx": 6.31,
+                "hole_mae_vx": 5.505,
+                "full": {
+                  "pearson_r": 0.4801,
+                  "dice_f1": 0.4483,
+                  "auroc": 0.7559
+                },
+                "hole": {
+                  "pearson_r": 0.4529,
+                  "dice_f1": 0.4616,
+                  "auroc": 0.7207
+                }
+              },
+              "indep_CTm7": {
+                "geo_mae_vx": 6.555,
+                "hole_mae_vx": 6.206,
+                "full": {
+                  "pearson_r": 0.4134,
+                  "dice_f1": 0.3611,
+                  "auroc": 0.6757
+                },
+                "hole": {
+                  "pearson_r": 0.1904,
+                  "dice_f1": 0.2451,
+                  "auroc": 0.5153
+                }
+              },
+              "sheetlock_CTm7": {
+                "geo_mae_vx": 6.245,
+                "hole_mae_vx": 7.001,
+                "full": {
+                  "pearson_r": -0.081,
+                  "dice_f1": 0.0849,
+                  "auroc": 0.438
+                },
+                "hole": {
+                  "pearson_r": -0.1938,
+                  "dice_f1": 0.037,
+                  "auroc": 0.3104
+                }
+              }
+            }
+          },
+          "w028": {
+            "normal_sign": -1.0,
+            "gt_contrast_p98_p50": 0.4129,
+            "methods": {
+              "greedy_m7": {
+                "geo_mae_vx": 25.667,
+                "hole_mae_vx": 32.751,
+                "full": {
+                  "pearson_r": 0.5723,
+                  "dice_f1": 0.5529,
+                  "auroc": 0.7949
+                },
+                "hole": {
+                  "pearson_r": 0.4657,
+                  "dice_f1": 0.433,
+                  "auroc": 0.7033
+                }
+              },
+              "indep_m7": {
+                "geo_mae_vx": 3.671,
+                "hole_mae_vx": 6.186,
+                "full": {
+                  "pearson_r": 0.6898,
+                  "dice_f1": 0.4808,
+                  "auroc": 0.7994
+                },
+                "hole": {
+                  "pearson_r": 0.1337,
+                  "dice_f1": 0.2171,
+                  "auroc": 0.5419
+                }
+              },
+              "indep_CTm7": {
+                "geo_mae_vx": 3.528,
+                "hole_mae_vx": 5.628,
+                "full": {
+                  "pearson_r": 0.6252,
+                  "dice_f1": 0.3827,
+                  "auroc": 0.7482
+                },
+                "hole": {
+                  "pearson_r": 0.68,
+                  "dice_f1": 0.584,
+                  "auroc": 0.869
+                }
+              },
+              "sheetlock_CTm7": {
+                "geo_mae_vx": 3.507,
+                "hole_mae_vx": 5.863,
+                "full": {
+                  "pearson_r": 0.6011,
+                  "dice_f1": 0.4159,
+                  "auroc": 0.7149
+                },
+                "hole": {
+                  "pearson_r": 0.4452,
+                  "dice_f1": 0.4457,
+                  "auroc": 0.7568
+                }
+              }
+            }
+          },
+          "w029": {
+            "normal_sign": 1.0,
+            "gt_contrast_p98_p50": 0.2519,
+            "methods": {
+              "greedy_m7": {
+                "geo_mae_vx": 31.331,
+                "hole_mae_vx": 35.525,
+                "full": {
+                  "pearson_r": -0.0665,
+                  "dice_f1": 0.0822,
+                  "auroc": 0.5103
+                },
+                "hole": {
+                  "pearson_r": -0.0921,
+                  "dice_f1": 0.0712,
+                  "auroc": 0.466
+                }
+              },
+              "indep_m7": {
+                "geo_mae_vx": 4.656,
+                "hole_mae_vx": 10.238,
+                "full": {
+                  "pearson_r": 0.3446,
+                  "dice_f1": 0.4113,
+                  "auroc": 0.7512
+                },
+                "hole": {
+                  "pearson_r": 0.2764,
+                  "dice_f1": 0.2907,
+                  "auroc": 0.7674
+                }
+              },
+              "indep_CTm7": {
+                "geo_mae_vx": 4.733,
+                "hole_mae_vx": 9.573,
+                "full": {
+                  "pearson_r": 0.3811,
+                  "dice_f1": 0.4246,
+                  "auroc": 0.7947
+                },
+                "hole": {
+                  "pearson_r": 0.4841,
+                  "dice_f1": 0.604,
+                  "auroc": 0.8967
+                }
+              },
+              "sheetlock_CTm7": {
+                "geo_mae_vx": 4.083,
+                "hole_mae_vx": 6.845,
+                "full": {
+                  "pearson_r": 0.4509,
+                  "dice_f1": 0.3554,
+                  "auroc": 0.6977
+                },
+                "hole": {
+                  "pearson_r": 0.5047,
+                  "dice_f1": 0.3456,
+                  "auroc": 0.728
+                }
+              }
+            }
+          }
         }
       }
     }

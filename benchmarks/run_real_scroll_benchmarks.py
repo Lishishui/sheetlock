@@ -8,6 +8,8 @@ and generates side-by-side figures in `docs/figures/`.
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes
 import json
 import time
 from pathlib import Path
@@ -17,10 +19,13 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from PIL import Image
+from scipy.ndimage import map_coordinates
 
 from sheetlock.baselines import solve_greedy_ridge, solve_independent_optimal
 from sheetlock.cylindrical import CylindricalFrame
 from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_sheet_spacing
+from sheetlock.ink_eval import compute_ink_metrics, load_ink_9um_model, predict_ink_map
 from sheetlock.io_s3 import (
     DEFAULT_CACHE_DIR,
     S3ZarrVolume,
@@ -28,6 +33,7 @@ from sheetlock.io_s3 import (
     load_transformed_umbilicus,
     load_umbilicus,
     read_tifxyz,
+    validate_tifxyz_vc_reader,
     write_tifxyz,
 )
 from sheetlock.render import (
@@ -36,7 +42,50 @@ from sheetlock.render import (
     plot_polar_comparison,
     render_flattened_surface,
 )
-from sheetlock.solver import auto_seed_sheets, solve_multilayer_3d
+from sheetlock.solver import auto_seed_sheets, infer_pair_d_max, solve_multilayer_3d
+from sheetlock.surface_volume import (
+    _compute_unit_normals_zyx,
+    _sample_normal_stack_from_grid,
+    render_surface_volume_cyl,
+    write_surface_volume_ome_zarr,
+)
+
+
+class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.wintypes.DWORD),
+        ("PageFaultCount", ctypes.wintypes.DWORD),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+def get_peak_rss_mb() -> float:
+    """Return peak working set size in MiB on Windows (or resource.getrusage on POSIX)."""
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
+        handle = k32.GetCurrentProcess()
+        pmc = _PROCESS_MEMORY_COUNTERS()
+        pmc.cb = ctypes.sizeof(pmc)
+        psapi = ctypes.windll.psapi
+        psapi.GetProcessMemoryInfo.argtypes = [ctypes.wintypes.HANDLE, ctypes.POINTER(_PROCESS_MEMORY_COUNTERS), ctypes.wintypes.DWORD]
+        psapi.GetProcessMemoryInfo.restype = ctypes.wintypes.BOOL
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
+            return round(float(pmc.PeakWorkingSetSize) / (1024.0 * 1024.0), 1)
+    except Exception:
+        pass
+    try:
+        import resource
+        return round(float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) / 1024.0, 1)
+    except Exception:
+        return 0.0
 
 ROOT = Path(__file__).resolve().parents[1]
 FIG_DIR = ROOT / "docs" / "figures"
@@ -212,7 +261,7 @@ def run_pherc0139_region(
     t0 = time.perf_counter()
     sol_indep = solve_independent_optimal(
         energy, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
     )
     t_indep = time.perf_counter() - t0
 
@@ -220,9 +269,21 @@ def run_pherc0139_region(
     sol_sl = solve_multilayer_3d(
         energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
     )
     t_sl = time.perf_counter() - t0
+
+    backend_timings = {"auto_s": round(t_sl, 2)}
+    if export_tifxyz:
+        for be in ("scipy", "maxflow"):
+            tb = time.perf_counter()
+            solve_multilayer_3d(
+                energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
+                delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
+                trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend=be,
+            )
+            backend_timings[f"{be}_s"] = round(time.perf_counter() - tb, 2)
+        print(f"  Backend timings (v0.4.0 vs v0.3.0 40.29s): {backend_timings}")
 
     assert int(np.sum(np.diff(sol_sl, axis=0) < 0.5)) == 0, "sheetlock crossing invariant failed!"
 
@@ -238,6 +299,7 @@ def run_pherc0139_region(
         "ct_trend_corr": round(trend_corr, 4),
         "ct_trend_end_drift_vx": round(float(tr_mid[-1]), 2),
         "gt_end_drift_vx": round(float(gt_drift[-1]), 2) if np.isfinite(gt_drift[-1]) else None,
+        "backend_timings": backend_timings,
         "methods": {
             "greedy_ridge": {**evaluate_vs_gt(sol_greedy, gt_kzt), "runtime_s": round(t_greedy, 2)},
             "independent_optimal": {**evaluate_vs_gt(sol_indep, gt_kzt), "runtime_s": round(t_indep, 2)},
@@ -249,12 +311,23 @@ def run_pherc0139_region(
 
     if export_tifxyz:
         exp_dir = OUT_DIR / "pherc0139_r1_sheetlock"
+        audits = []
         for k in range(K):
             x, y, z, scale = frame.surface_to_tifxyz_grid(sol_sl[k], grid_step_vx=20.0)
             p = write_tifxyz(exp_dir / f"w{25+k:03d}_sheetlock.tifxyz", x, y, z, scale=scale)
             chk = read_tifxyz(p)
             assert chk.valid.all() and chk.x.shape[0] >= 2
+            aud = validate_tifxyz_vc_reader(p, max_scale_dev=0.02)
+            assert aud["valid"], f"vc_reader audit failed for {p}: {aud['errors']}"
+            audits.append(aud)
         metrics["exported_tifxyz_dir"] = str(exp_dir.relative_to(ROOT))
+        metrics["vc_reader_audit"] = {
+            "all_valid": all(a["valid"] for a in audits),
+            "num_meshes": len(audits),
+            "has_mask": all(a["has_mask"] for a in audits),
+            "max_abs_scale_dev_col": max(abs(a["scale_dev_col"]) for a in audits if a["scale_dev_col"] is not None),
+            "max_abs_scale_dev_row": max(abs(a["scale_dev_row"]) for a in audits if a["scale_dev_row"] is not None),
+        }
 
     artifacts = {
         "frame": frame,
@@ -396,12 +469,13 @@ def run_pherc0211_first_letters() -> dict:
         if seeds[4, z_i] < seeds[3, z_i] + d_min:
             seeds[4, z_i] = min(energy.shape[2] - 1.0, seeds[3, z_i] + d_min)
 
-    print(f"  Centered K={K} wraps on crop1711 (d_est={d_est:.1f}, bounds=[{d_min},{d_max}]), seed r_idx at t=0: {np.round(seeds[:, 0], 1).tolist()}, CT trend end={trend_zt[trend_zt.shape[0]//2,-1]:+.1f} vx")
+    d_max_pair = infer_pair_d_max(seeds, base_d_max=d_max)
+    print(f"  Centered K={K} wraps on crop1711 (d_est={d_est:.1f}, base=[{d_min},{d_max}], pair d_max={d_max_pair.tolist()}), seed r_idx at t=0: {np.round(seeds[:, 0], 1).tolist()}, CT trend end={trend_zt[trend_zt.shape[0]//2,-1]:+.1f} vx")
 
     # Run greedy, independent, and sheetlock from identical seeds
     sol_g = solve_greedy_ridge(energy, seeds, seed_t=0, delta_theta=2)
-    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W)
-    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W)
+    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
+    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max_pair, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
     assert int(np.sum(np.diff(sol_s, axis=0) < 0.5)) == 0
 
     def single_err(pred_k, gt_surf):
@@ -421,7 +495,7 @@ def run_pherc0211_first_letters() -> dict:
         "matched_sheet_idx": k_star,
         "d_sheet_est_vx": round(d_est, 2),
         "d_min_used": d_min,
-        "d_max_used": d_max,
+        "d_max_used": d_max_pair.tolist(),
         "methods": {
             "greedy_ridge": {"target_mae_vx": mg[0], "target_mae_um": mg[1], "target_p95_vx": mg[2], "crossings": int(np.sum(np.diff(sol_g, axis=0) < 0.5))},
             "independent_optimal": {"target_mae_vx": mi[0], "target_mae_um": mi[1], "target_p95_vx": mi[2], "crossings": int(np.sum(np.diff(sol_i, axis=0) < 0.5))},
@@ -433,10 +507,20 @@ def run_pherc0211_first_letters() -> dict:
 
     # Export tifxyz for the matched wrap
     exp_dir = OUT_DIR / "pherc0211_crop1711_sheetlock"
+    audits_211 = []
     for k in range(K):
         x, y, z, scale = frame.surface_to_tifxyz_grid(sol_s[k], grid_step_vx=15.0)
         p = write_tifxyz(exp_dir / f"sheet_{k:02d}.tifxyz", x, y, z, scale=scale)
         assert read_tifxyz(p).valid.all()
+        aud = validate_tifxyz_vc_reader(p, max_scale_dev=0.02)
+        assert aud["valid"], f"vc_reader audit failed for {p}: {aud['errors']}"
+        audits_211.append(aud)
+    metrics["vc_reader_audit"] = {
+        "all_valid": all(a["valid"] for a in audits_211),
+        "num_meshes": len(audits_211),
+        "max_abs_scale_dev_col": max(abs(a["scale_dev_col"]) for a in audits_211 if a["scale_dev_col"] is not None),
+        "max_abs_scale_dev_row": max(abs(a["scale_dev_row"]) for a in audits_211 if a["scale_dev_row"] is not None),
+    }
 
     # Combined figure: top = polar cross-section, bottom = flattened papyrus fiber texture
     mid = ct_cyl.shape[0] // 2
@@ -601,6 +685,310 @@ def run_pherc0332_cross_scroll() -> dict:
     return metrics
 
 
+def run_large_scale_256sl_and_ink_recovery(
+    meshes_139: list,
+    c139,
+    ct_139: S3ZarrVolume,
+    m7_139: S3ZarrVolume,
+    r1_runtime_s: float,
+) -> Tuple[dict, dict]:
+    """Benchmark 7 (256-slice PHerc0139 scalability) + Benchmark 8 (official scrollprize/ink_9um recovery)."""
+    print("\n=== Running Benchmark 7: Large-Scale 256-Slice PHerc0139 (z=5050..5306, 5.33x v0.3.0) ===")
+    z0, z1 = 5050, 5306
+    frame = CylindricalFrame(c139, np.arange(z0, z1, dtype=np.float64), np.linspace(1.14, 1.86, 256), np.arange(590.0, 770.0, 1.0))
+    bz0, bz1, by0, by1, bx0, bx1 = frame.bounding_box_zyx(pad=20)
+    ct_box = ct_139.read_box(bz0, bz1, by0, by1, bx0, bx1)
+    ct_cyl = frame.resample_volume(ct_box, (bz0, by0, bx0), order=1)
+    m7_cyl = frame.resample_volume(m7_139.read_box(bz0, bz1, by0, by1, bx0, bx1), (bz0, by0, bx0), order=1)
+
+    gt_kzt = np.stack([frame.project_tifxyz_to_r_index(m) for m in meshes_139], axis=0)
+    K, Nz, Nt = gt_kzt.shape
+    gt_gaps = np.diff(gt_kzt, axis=0)
+    gt_fin_gaps = gt_gaps[np.isfinite(gt_gaps)]
+    d_est, d_min_e, d_max_e = estimate_sheet_spacing(ct_cyl, m7_cyl, r_min_lag=5, r_max_lag=28)
+    d_min = max(4, min(d_min_e, int(np.floor(np.percentile(gt_fin_gaps, 2)))))
+    d_max = max(d_max_e, int(np.ceil(np.percentile(gt_fin_gaps, 98))) + 4)
+
+    energy = build_sheet_energy(ct_cyl, m7_cyl, w_surf=1.0, w_ct=0.35)
+    trend_zt = estimate_macro_trend(ct_cyl)
+    seed_r = fill_seed_nans(gt_kzt[:, :, 0], auto_seed_sheets(energy, K, d_min, d_max)[:, 0])
+
+    t0 = time.perf_counter()
+    sol_g = solve_greedy_ridge(energy, seed_r, seed_t=0, delta_theta=2)
+    t_g = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    sol_i = solve_independent_optimal(
+        energy, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
+    )
+    t_i = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    sol_s = solve_multilayer_3d(
+        energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
+    )
+    t_s = time.perf_counter() - t0
+    assert int(np.sum(np.diff(sol_s, axis=0) < 0.5)) == 0
+    rss_mb = get_peak_rss_mb()
+
+    exp_dir = OUT_DIR / "pherc0139_256sl_sheetlock"
+    audits = []
+    for k in range(K):
+        x, y, z, scale = frame.surface_to_tifxyz_grid(sol_s[k], grid_step_vx=20.0)
+        p = write_tifxyz(exp_dir / f"w{25+k:03d}_256sl_sheetlock.tifxyz", x, y, z, scale=scale)
+        aud = validate_tifxyz_vc_reader(p, max_scale_dev=0.02)
+        assert aud["valid"], f"256-slice vc_reader audit failed for {p}: {aud['errors']}"
+        audits.append(aud)
+
+    scale_metrics = {
+        "region": "PHerc0139_256sl_w025_w030",
+        "volume_shape_ztr": list(ct_cyl.shape),
+        "voxel_um": 9.362,
+        "num_sheets": K,
+        "d_min_used": d_min,
+        "d_max_used": d_max,
+        "peak_rss_mb": rss_mb,
+        "methods": {
+            "greedy_ridge": {**evaluate_vs_gt(sol_g, gt_kzt), "runtime_s": round(t_g, 2), "slices_per_s": round(Nz / max(t_g, 1e-6), 1)},
+            "independent_optimal": {**evaluate_vs_gt(sol_i, gt_kzt), "runtime_s": round(t_i, 2), "slices_per_s": round(Nz / max(t_i, 1e-6), 1)},
+            "sheetlock": {**evaluate_vs_gt(sol_s, gt_kzt), "runtime_s": round(t_s, 2), "slices_per_s": round(Nz / max(t_s, 1e-6), 1)},
+        },
+        "vc_reader_audit": {
+            "all_valid": all(a["valid"] for a in audits),
+            "num_meshes": len(audits),
+            "max_abs_scale_dev_col": max(abs(a["scale_dev_col"]) for a in audits if a["scale_dev_col"] is not None),
+            "max_abs_scale_dev_row": max(abs(a["scale_dev_row"]) for a in audits if a["scale_dev_row"] is not None),
+        },
+    }
+    for mname, md in scale_metrics["methods"].items():
+        print(f"  {mname:20s} | MAE={md['mae_vx']:5.2f} vx | P95={md['p95_vx']:5.2f} | jump={md['sheet_jump_rate_pct']:5.2f}% | cross={md['crossings']:5d} | {md['runtime_s']:5.2f}s ({md['slices_per_s']:5.1f} sl/s)")
+    print(f"  Peak RSS: {rss_mb:.1f} MB | vc_reader audit all_valid={scale_metrics['vc_reader_audit']['all_valid']}")
+
+    # Figure 7: Large-scale 256-slice continuity + axial z stability + v0.3.0 vs v0.4.0 speedup
+    fig = plt.figure(figsize=(14.0, 9.2))
+    gs = fig.add_gridspec(2, 3, height_ratios=[1.25, 1.0], hspace=0.35, wspace=0.22)
+    flat_gt = render_flattened_surface(ct_cyl, np.where(np.isfinite(gt_kzt[3]), gt_kzt[3], sol_s[3]))
+    flat_ind = render_flattened_surface(ct_cyl, sol_i[3])
+    flat_sl = render_flattened_surface(ct_cyl, sol_s[3])
+    for col, (lbl, img) in enumerate([
+        ("Flattened CT w028 (256 z): Ground Truth", flat_gt),
+        (f"Independent min-cut ({scale_metrics['methods']['independent_optimal']['crossings']:,} cross, {scale_metrics['methods']['independent_optimal']['sheet_jump_rate_pct']:.1f}% jump)", flat_ind),
+        (f"sheetlock v0.4.0 (0 cross, {scale_metrics['methods']['sheetlock']['sheet_jump_rate_pct']:.1f}% jump)", flat_sl),
+    ]):
+        ax = fig.add_subplot(gs[0, col])
+        ax.imshow(_norm_img(img), cmap="gray", aspect="auto")
+        ax.set_title(lbl, fontsize=10.5, fontweight="bold")
+        ax.set_xlabel("theta index (~46° arc)")
+        if col == 0:
+            ax.set_ylabel("z index (256 slices, 2.4 mm tall)")
+
+    # Bottom-left & center: axial (z, r) cross-section at t=128
+    ax_z = fig.add_subplot(gs[1, :2])
+    ax_z.imshow(_norm_img(ct_cyl[:, 128, :].T), cmap="gray", origin="lower", aspect="auto")
+    palette = ["#00e5ff", "#ffea00", "#ff5252", "#69f0ae", "#e040fb", "#ff9100"]
+    zs_x = np.arange(Nz)
+    for k in range(K):
+        ax_z.plot(zs_x, gt_kzt[k, :, 128], color="white", linestyle="--", linewidth=1.0, alpha=0.65)
+        ax_z.plot(zs_x, sol_s[k, :, 128], color=palette[k % len(palette)], linewidth=1.55)
+    ax_z.set_title("Axial (z, r) cross-section at t = 128 — dashed white = GT,\nsolid = sheetlock v0.4.0 (0 crossings across all 256 slices)", loc="left", fontsize=10.0, fontweight="bold")
+    ax_z.set_xlabel("z index (z = 5050..5306)")
+    ax_z.set_ylabel("r (vx)")
+
+    # Bottom-right: Runtime speedup chart
+    ax_sp = fig.add_subplot(gs[1, 2])
+    labels = ["R1 48sl\nv0.3.0", "R1 48sl\nv0.4.0\n(auto)", "256sl\n(5.33×)\nv0.4.0"]
+    times = [40.29, r1_runtime_s, t_s]
+    colors = ["#78909c", "#26a69a", "#00897b"]
+    bars = ax_sp.bar(labels, times, color=colors, width=0.58, edgecolor="#222222", linewidth=0.8)
+    for bar, val in zip(bars, times):
+        ax_sp.text(bar.get_x() + bar.get_width() / 2.0, val + 0.9, f"{val:.1f}s", ha="center", va="bottom", fontsize=10, fontweight="bold")
+    ax_sp.set_ylabel("Wall-clock runtime (s)")
+    ax_sp.set_title(f"End-to-end speedup\n({40.29 / max(r1_runtime_s, 1e-6):.1f}× faster on R1)", fontsize=10.5, fontweight="bold")
+    ax_sp.set_ylim(0, max(times) * 1.22)
+    ax_sp.grid(axis="y", linestyle=":", alpha=0.5)
+
+    fig.suptitle("PHerc. 0139 (9.362 µm) — Large-Scale 256-Slice Coupled Unwrapping & v0.4.0 Speedup", fontsize=13.5, fontweight="bold", y=0.985)
+    fig.savefig(FIG_DIR / "fig7_large_scale_256slices.png", dpi=170, bbox_inches="tight")
+    plt.close(fig)
+
+    # ------------------------------------------------------------------
+    # Benchmark 8: Official scrollprize/ink_9um Fidelity Gate + Recovery
+    # ------------------------------------------------------------------
+    print("\n=== Running Benchmark 8: Official scrollprize/ink_9um Fidelity Gate & Hole-Bridging Recovery ===")
+    ckpt_p = DEFAULT_CACHE_DIR / "models" / "ink_9um" / "hybrid_3d2d-seed43" / "step-020000.pth"
+    model, dev, _ = load_ink_9um_model(ckpt_p)
+
+    # 8a. Fidelity Gate on official S3 PHerc0211 First-Letters surface volume + TIFF
+    sv_off = S3ZarrVolume("PHerc0211/segments/20261028201525-crop1711-lines123-v9/surface-volumes/9.362um-1.2m-113keV-volume-20250821151803.zarr/0").read_box(0, 28, 896, 1152, 2560, 3072)
+    ref_tif_p = DEFAULT_CACHE_DIR / "PHerc0211" / "segments" / "20261028201525-crop1711-lines123-v9" / "ink-detection" / "PHerc0211-20261028201525-9.362um-1.2m-113keV-volume-20250821151803-20260814010243-ink9um-hybrid3d2d-s43-20k-tile128-stride64.tif"
+    ref_crop = np.array(Image.open(ref_tif_p))[896:1152, 2560:3072].astype(np.float32) / 255.0
+    pred_off_sv = predict_ink_map(sv_off, model, dev, layer_start=6, norm_scope="patch", blend="hann", stride=64, batch_size=7)
+    gate_sv = compute_ink_metrics(pred_off_sv, ref_crop)
+
+    m211 = read_tifxyz(download_tifxyz(PHERC0211_SEG))
+    ct211_vol = S3ZarrVolume(PHERC0211_CT)
+    ri = np.arange(896, 1152, dtype=np.float64) * 0.05
+    ci = np.arange(2560, 3072, dtype=np.float64) * 0.05
+    RI, CI = np.meshgrid(ri, ci, indexing="ij")
+    c211 = np.stack([RI, CI], axis=0)
+    xx = map_coordinates(m211.x.astype(np.float64), c211, order=3, mode="nearest")
+    yy = map_coordinates(m211.y.astype(np.float64), c211, order=3, mode="nearest")
+    zz = map_coordinates(m211.z.astype(np.float64), c211, order=3, mode="nearest")
+    nz, ny, nx = _compute_unit_normals_zyx(zz, yy, xx, ref_zyx=None, smooth_sigma=0.5)
+    pad = 18
+    gz0, gz1 = int(np.floor(zz.min())) - pad, int(np.ceil(zz.max())) + pad + 1
+    gy0, gy1 = int(np.floor(yy.min())) - pad, int(np.ceil(yy.max())) + pad + 1
+    gx0, gx1 = int(np.floor(xx.min())) - pad, int(np.ceil(xx.max())) + pad + 1
+    ct211_box = ct211_vol.read_box(gz0, gz1, gy0, gy1, gx0, gx1)
+    sv_rerender = _sample_normal_stack_from_grid(ct211_box, (gz0, gy0, gx0), zz, yy, xx, nz, ny, nx, num_slices=28, slice_step=1.0, normal_sign=-1.0, order=1)
+    gate_ct_r = float(np.corrcoef(sv_rerender[14].ravel(), sv_off[14].ravel())[0, 1])
+    pred_rerender = predict_ink_map(sv_rerender, model, dev, layer_start=6, norm_scope="patch", blend="hann", stride=64, batch_size=7)
+    gate_rerender = compute_ink_metrics(pred_rerender, ref_crop)
+    print(f"  Fidelity Gate (official SV -> ink_eval): r={gate_sv['pearson_r']:.4f}, dice={gate_sv['dice_f1']:.4f}, auroc={gate_sv['auroc']:.4f}")
+    print(f"  Fidelity Gate (rerendered GT -> ink_eval): CT r={gate_ct_r:.4f}, ink r={gate_rerender['pearson_r']:.4f}, dice={gate_rerender['dice_f1']:.4f}, auroc={gate_rerender['auroc']:.4f}")
+
+    # 8b. Real ink-recovery evaluation across masked 64x28 m7 hole on PHerc0139 256-slice w026..w029
+    t0h, t1h = 96, 160
+    mid_vals = gt_kzt[1:5, :, t0h:t1h]
+    r0h = max(0, int(np.floor(np.nanmin(mid_vals))) - 4)
+    r1h = min(180, int(np.ceil(np.nanmax(mid_vals))) + 4)
+    m7_h = m7_cyl.copy()
+    m7_h[:, t0h:t1h, r0h:r1h] = 0.0
+    e_m7 = build_sheet_energy(ct_cyl, m7_h, w_surf=1.0, w_ct=0.0)
+    e_ctm7 = build_sheet_energy(ct_cyl, m7_h, w_surf=1.0, w_ct=0.45)
+
+    g_h = solve_greedy_ridge(e_m7, seed_r, seed_t=0, delta_theta=2)
+    i_m7 = solve_independent_optimal(e_m7, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
+    i_ct = solve_independent_optimal(e_ctm7, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
+    s_ct = solve_multilayer_3d(e_ctm7, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
+    assert int(np.sum(np.diff(s_ct, axis=0) < 0.5)) == 0
+
+    out_hw = (256, 480)
+    ht0 = int(round(t0h / 255.0 * (out_hw[1] - 1)))
+    ht1 = int(round(t1h / 255.0 * (out_hw[1] - 1)))
+    hole_px = np.zeros(out_hw, dtype=bool)
+    hole_px[:, ht0:ht1] = True
+
+    wrap_results = {}
+    saved_maps = {}
+    sol_dict = {
+        "greedy_m7": g_h,
+        "indep_m7": i_m7,
+        "indep_CTm7": i_ct,
+        "sheetlock_CTm7": s_ct,
+    }
+    stack_crossings = {nm: int(np.sum(np.diff(arr, axis=0) < 0.5)) for nm, arr in sol_dict.items()}
+
+    for k_target, wname in [(1, "w026"), (2, "w027"), (3, "w028"), (4, "w029")]:
+        gt_fill = gt_kzt[k_target].copy()
+        fin = np.isfinite(gt_fill)
+        if not fin.all():
+            gt_fill[~fin] = s_ct[k_target][~fin]
+        sv_gt_p = render_surface_volume_cyl(ct_box, frame, gt_fill, origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=1.0, out_hw=out_hw)
+        sv_gt_m = render_surface_volume_cyl(ct_box, frame, gt_fill, origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=-1.0, out_hw=out_hw)
+        ink_p = predict_ink_map(sv_gt_p, model, dev, layer_start=6, stride=64)
+        ink_m = predict_ink_map(sv_gt_m, model, dev, layer_start=6, stride=64)
+        sp = float(np.percentile(ink_p, 98) - np.percentile(ink_p, 50))
+        sm = float(np.percentile(ink_m, 98) - np.percentile(ink_m, 50))
+        ns = 1.0 if sp >= sm else -1.0
+        ink_gt = ink_p if sp >= sm else ink_m
+        w_entry = {"normal_sign": ns, "gt_contrast_p98_p50": round(max(sp, sm), 4), "methods": {}}
+        if wname in ("w028", "w029"):
+            saved_maps[wname] = {"GT": ink_gt}
+        for nm, arr in sol_dict.items():
+            sv = render_surface_volume_cyl(ct_box, frame, arr[k_target], origin_zyx=(bz0, by0, bx0), num_slices=28, slice_step=1.0, normal_sign=ns, out_hw=out_hw)
+            if wname == "w028" and nm == "sheetlock_CTm7":
+                write_surface_volume_ome_zarr(OUT_DIR / "pherc0139_w028_ink_demo_sv.zarr", sv, voxel_um=9.362, slice_step=1.0)
+            ik = predict_ink_map(sv, model, dev, layer_start=6, stride=64)
+            if wname in ("w028", "w029"):
+                saved_maps[wname][nm] = ik
+            mf = compute_ink_metrics(ik, ink_gt)
+            mh = compute_ink_metrics(ik, ink_gt, mask=hole_px)
+            e_all = float(np.nanmean(np.abs(arr[k_target] - gt_kzt[k_target])))
+            e_hol = float(np.nanmean(np.abs(arr[k_target, :, t0h:t1h] - gt_kzt[k_target, :, t0h:t1h])))
+            w_entry["methods"][nm] = {
+                "geo_mae_vx": round(e_all, 3),
+                "hole_mae_vx": round(e_hol, 3),
+                "full": mf,
+                "hole": mh,
+            }
+        wrap_results[wname] = w_entry
+        print(f"  {wname} (ns={ns:+.0f}):")
+        for nm, md in w_entry["methods"].items():
+            print(f"    {nm:16s} | geoMAE={md['geo_mae_vx']:5.2f} holeMAE={md['hole_mae_vx']:5.2f} | HOLE r={md['hole']['pearson_r']:.3f} dice={md['hole']['dice_f1']:.3f} auc={md['hole']['auroc']:.3f}")
+
+    # Figure 6: Official ink_9um fidelity gate + PHerc0139 w028 & w029 hole-bridging ink recovery
+    fig = plt.figure(figsize=(15.2, 10.6))
+    gs = fig.add_gridspec(3, 5, height_ratios=[1.15, 1.0, 1.0], hspace=0.38, wspace=0.14)
+    # Row 0 left (3 cols): Polar cross-section with masked hole
+    ax_p = fig.add_subplot(gs[0, :3])
+    mid = Nz // 2
+    ax_p.imshow(_norm_img(ct_cyl[mid].T), cmap="gray", origin="lower", aspect="auto")
+    ax_p.imshow(np.clip(m7_h[mid].T / 255.0, 0.0, 1.0), cmap="magma", alpha=0.22, origin="lower", aspect="auto")
+    ax_p.add_patch(plt.Rectangle((t0h, r0h), t1h - t0h, r1h - r0h, fill=False, edgecolor="#ffea00", linestyle="--", linewidth=1.8))
+    palette = ["#00e5ff", "#ffea00", "#ff5252", "#69f0ae", "#e040fb", "#ff9100"]
+    for k in range(K):
+        ax_p.plot(s_ct[k, mid], color=palette[k % len(palette)], linewidth=1.45)
+    ax_p.set_title(f"PHerc. 0139 (256-slice, z={z0+mid}) — Masked 64×28 m7 hole bridged by sheetlock\n(0 crossings vs {stack_crossings['indep_m7']:,} indep / {stack_crossings['greedy_m7']:,} greedy)", loc="left", fontsize=10.0, fontweight="bold")
+    ax_p.set_xlabel("theta index")
+    ax_p.set_ylabel("r (vx)")
+
+    # Row 0 right (2 cols): Fidelity Gate visual verification on PHerc0211 First-Letters
+    ax_g1 = fig.add_subplot(gs[0, 3])
+    ax_g1.imshow(ref_crop, cmap="inferno", vmin=0.0, vmax=0.85, aspect="auto")
+    ax_g1.set_title("Official S3 PHerc0211\nink_9um TIFF (ground ref)", fontsize=9.5, fontweight="bold")
+    ax_g1.axis("off")
+
+    ax_g2 = fig.add_subplot(gs[0, 4])
+    ax_g2.imshow(pred_rerender, cmap="inferno", vmin=0.0, vmax=0.85, aspect="auto")
+    ax_g2.set_title(f"sheetlock renderer → ink_9um\n(r={gate_rerender['pearson_r']:.3f}; SV gate r={gate_sv['pearson_r']:.3f})", fontsize=9.5, fontweight="bold")
+    ax_g2.axis("off")
+
+    order_cols = [("GT", "Ground Truth"), ("greedy_m7", "Greedy (m7-only)"), ("indep_m7", "Indep min-cut (m7-only)"), ("indep_CTm7", "Indep min-cut (CT+m7)"), ("sheetlock_CTm7", "sheetlock (CT+m7, 0 cross)")]
+    for row_idx, wname in enumerate(("w028", "w029"), start=1):
+        for col_idx, (key, title_lbl) in enumerate(order_cols):
+            ax = fig.add_subplot(gs[row_idx, col_idx])
+            ax.imshow(saved_maps[wname][key], cmap="inferno", vmin=0.0, vmax=0.80, aspect="auto")
+            ax.axvline(ht0, color="#00e5ff", linestyle="--", linewidth=1.1, alpha=0.85)
+            ax.axvline(ht1, color="#00e5ff", linestyle="--", linewidth=1.1, alpha=0.85)
+            if key == "GT":
+                ax.set_title(f"{wname} — {title_lbl}", fontsize=9.5, fontweight="bold")
+            else:
+                md = wrap_results[wname]["methods"][key]
+                ax.set_title(f"{wname} — {title_lbl}\nHole r={md['hole']['pearson_r']:.2f}, MAE={md['hole_mae_vx']:.1f} vx", fontsize=9.0, fontweight="bold")
+            if col_idx == 0:
+                ax.set_ylabel("z index (256 sl)")
+            else:
+                ax.set_yticks([])
+            if row_idx == 2:
+                ax.set_xlabel("arc px (cyan = hole)")
+            else:
+                ax.set_xticks([])
+
+    fig.suptitle("Official scrollprize/ink_9um (step-020000, strict=True) — Fidelity Gate & Real Hole-Bridging Ink Recovery", fontsize=13.5, fontweight="bold", y=0.985)
+    fig.savefig(FIG_DIR / "fig6_ink_recovery_proof.png", dpi=170, bbox_inches="tight")
+    plt.close(fig)
+
+    ink_metrics = {
+        "model": "scrollprize/ink_9um (hybrid_3d2d-seed43/step-020000.pth, MIT, strict=True)",
+        "device": str(dev),
+        "inference_window": {"layer_start": 6, "input_depth": 17, "norm_scope": "patch", "blend": "hann", "tile_size": 128, "stride": 64},
+        "fidelity_gate_pherc0211_crop1711": {
+            "official_sv_vs_official_tif": gate_sv,
+            "sheetlock_renderer_mid_ct_pearson_r": round(gate_ct_r, 4),
+            "sheetlock_renderer_vs_official_tif": gate_rerender,
+        },
+        "pherc0139_256sl_hole_recovery": {
+            "hole_box_t_r": [t0h, t1h, r0h, r1h],
+            "stack_crossings": stack_crossings,
+            "exported_ome_zarr": str((OUT_DIR / "pherc0139_w028_ink_demo_sv.zarr").relative_to(ROOT)),
+            "wraps": wrap_results,
+        },
+    }
+    return scale_metrics, ink_metrics
+
+
 def make_fig1_pherc0139(r1_art: dict, r1_met: dict, r2_art: dict, r2_met: dict) -> None:
     mid = r1_art["ct_cyl"].shape[0] // 2
     plot_polar_comparison(
@@ -729,9 +1117,12 @@ def main() -> None:
     bridge_met = run_pherc0139_two_sided_bridge(r1_art)
     s211_met = run_pherc0211_first_letters()
     s332_met = run_pherc0332_cross_scroll()
+    scale_met, ink_met = run_large_scale_256sl_and_ink_recovery(
+        meshes_139, c139, ct_139, m7_139, r1_met["methods"]["sheetlock"]["runtime_s"],
+    )
 
     results = {
-        "version": "0.3.0",
+        "version": "0.4.0",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "benchmarks": {
             "pherc0139_r1": r1_met,
@@ -740,6 +1131,8 @@ def main() -> None:
             "pherc0139_two_sided_bridge": bridge_met,
             "pherc0211_first_letters": s211_met,
             "pherc0332_auto_seed": s332_met,
+            "pherc0139_large_scale_256sl": scale_met,
+            "ink_9um_fidelity_and_recovery": ink_met,
         },
     }
     RESULTS_PATH.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

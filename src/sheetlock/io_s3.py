@@ -351,8 +351,9 @@ def write_tifxyz(
     scale: Sequence[float] = (0.05, 0.05),
     uuid_str: Optional[str] = None,
     compression: Optional[str] = "deflate",
+    write_mask: bool = True,
 ) -> Path:
-    """Write a VC3D-compatible tifxyz directory (float32 x/y/z TIFFs + meta.json)."""
+    """Write a VC3D/vc_reader-compatible tifxyz directory (float32 x/y/z TIFFs + mask.tif + meta.json)."""
     d = Path(out_dir)
     d.mkdir(parents=True, exist_ok=True)
     x_arr = np.asarray(x, dtype=np.float32).copy()
@@ -375,6 +376,8 @@ def write_tifxyz(
     tifffile.imwrite(d / "x.tif", x_arr, compression=compression)
     tifffile.imwrite(d / "y.tif", y_arr, compression=compression)
     tifffile.imwrite(d / "z.tif", z_arr, compression=compression)
+    if write_mask:
+        tifffile.imwrite(d / "mask.tif", (v.astype(np.uint8) * 255), compression=compression)
 
     if np.any(v):
         bbox = [
@@ -397,13 +400,142 @@ def write_tifxyz(
         bbox = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
         area_vx2 = 0.0
 
+    sx, sy = float(scale[0]), float(scale[1])
+    if not (math.isfinite(sx) and math.isfinite(sy) and sx > 0.0 and sy > 0.0):
+        raise ValueError(f"tifxyz scale must contain two positive finite numbers, got {scale}")
+
     meta = {
+        "area": area_vx2,
         "area_vx2": area_vx2,
         "bbox": bbox,
         "format": "tifxyz",
-        "scale": [float(scale[0]), float(scale[1])],
+        "scale": [sx, sy],
         "type": "seg",
         "uuid": uuid_str or uuid_lib.uuid4().hex[:16],
     }
     (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return d
+
+
+def validate_tifxyz_vc_reader(
+    mesh_dir: str | Path,
+    max_scale_dev: float = 0.05,
+) -> dict:
+    """Validate a tifxyz directory against ScrollPrize/villa vc_reader/src/cpp/tifxyz/tifxyz.cpp rules.
+
+    Checks required files, float32 matching 2D grid shapes, optional mask.tif shape,
+    meta.json scale [sx, sy] positive & finite, checkScale deviation < max_scale_dev,
+    finite non-sentinel bbox, non-negative area, and valid_count > 0.
+    """
+    d = Path(mesh_dir)
+    errors = []
+    for fname in ("meta.json", "x.tif", "y.tif", "z.tif"):
+        if not (d / fname).is_file():
+            errors.append(f"missing required file: {fname}")
+    if errors:
+        return {"valid": False, "path": str(d), "errors": errors}
+
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    if not isinstance(meta, dict):
+        errors.append("meta.json must be a JSON object")
+        return {"valid": False, "path": str(d), "errors": errors}
+
+    x = tifffile.imread(d / "x.tif")
+    y = tifffile.imread(d / "y.tif")
+    z = tifffile.imread(d / "z.tif")
+    for name, arr in (("x.tif", x), ("y.tif", y), ("z.tif", z)):
+        if arr.ndim != 2:
+            errors.append(f"{name} must be 2D, got shape {arr.shape}")
+        if arr.dtype.kind not in ("f", "u", "i"):
+            errors.append(f"{name} dtype {arr.dtype} unsupported by vc_reader")
+    if not (x.shape == y.shape == z.shape):
+        errors.append(f"shape mismatch: x={x.shape}, y={y.shape}, z={z.shape}")
+
+    xf = x.astype(np.float32, copy=False)
+    yf = y.astype(np.float32, copy=False)
+    zf = z.astype(np.float32, copy=False)
+    valid = (
+        np.isfinite(xf) & np.isfinite(yf) & np.isfinite(zf)
+        & (xf >= 0.0) & (yf >= 0.0) & (zf >= 0.0)
+        & ~((xf == 0.0) & (yf == 0.0) & (zf == 0.0))
+    )
+    has_mask = False
+    mask_path = d / "mask.tif"
+    if mask_path.is_file():
+        has_mask = True
+        m = tifffile.imread(mask_path)
+        if m.ndim == 3:
+            m = m[0]
+        if m.shape != valid.shape:
+            errors.append(f"mask.tif shape {m.shape} does not match coordinate grid {valid.shape}")
+        else:
+            valid &= (m > 0)
+
+    valid_count = int(valid.sum())
+    if valid_count == 0:
+        errors.append("no valid vertices in surface")
+
+    scale_raw = meta.get("scale")
+    scale_x = scale_y = float("nan")
+    if (
+        not isinstance(scale_raw, list)
+        or len(scale_raw) != 2
+        or not all(isinstance(v, (int, float)) and math.isfinite(float(v)) and float(v) > 0.0 for v in scale_raw)
+    ):
+        errors.append(f"scale must contain two positive finite numbers [scale_x, scale_y], got {scale_raw!r}")
+    else:
+        scale_x, scale_y = float(scale_raw[0]), float(scale_raw[1])
+
+    # vc_reader checkScale(): measured_spacing * scale - 1 (row -> scale_y, col -> scale_x)
+    dev_row = float("nan")
+    dev_col = float("nan")
+    if xf.ndim == 2 and valid_count > 0 and math.isfinite(scale_x) and math.isfinite(scale_y):
+        if xf.shape[0] > 1:
+            vr = valid[:-1, :] & valid[1:, :]
+            if np.any(vr):
+                dr = np.sqrt((xf[1:] - xf[:-1]) ** 2 + (yf[1:] - yf[:-1]) ** 2 + (zf[1:] - zf[:-1]) ** 2)[vr]
+                dev_row = float(np.median(dr) * scale_y - 1.0)
+                if abs(dev_row) > max_scale_dev:
+                    errors.append(f"row checkScale deviation {dev_row:+.4f} exceeds ±{max_scale_dev}")
+        if xf.shape[1] > 1:
+            vc = valid[:, :-1] & valid[:, 1:]
+            if np.any(vc):
+                dc = np.sqrt((xf[:, 1:] - xf[:, :-1]) ** 2 + (yf[:, 1:] - yf[:, :-1]) ** 2 + (zf[:, 1:] - zf[:, :-1]) ** 2)[vc]
+                dev_col = float(np.median(dc) * scale_x - 1.0)
+                if abs(dev_col) > max_scale_dev:
+                    errors.append(f"col checkScale deviation {dev_col:+.4f} exceeds ±{max_scale_dev}")
+
+    bbox = meta.get("bbox")
+    if (
+        not isinstance(bbox, list)
+        or len(bbox) != 2
+        or not all(isinstance(pt, list) and len(pt) == 3 for pt in bbox)
+    ):
+        errors.append(f"bbox must be 2x3 list, got {bbox!r}")
+    else:
+        flat_b = [float(v) for pt in bbox for v in pt]
+        if not all(math.isfinite(v) for v in flat_b):
+            errors.append(f"bbox contains non-finite value: {bbox!r}")
+        if any(v == -1.0 for v in flat_b):
+            errors.append(f"bbox contains -1.0 missing sentinel: {bbox!r}")
+
+    area = meta.get("area", meta.get("area_vx2"))
+    if area is None or not isinstance(area, (int, float)) or not math.isfinite(float(area)) or float(area) < 0.0:
+        errors.append(f"meta.json 'area' must be a non-negative finite number, got {area!r}")
+
+    return {
+        "valid": len(errors) == 0,
+        "path": str(d),
+        "shape": list(xf.shape),
+        "dtype": str(x.dtype),
+        "has_mask": has_mask,
+        "valid_count": valid_count,
+        "scale_xy": [scale_x, scale_y],
+        "scale_dev_col": round(dev_col, 5) if math.isfinite(dev_col) else None,
+        "scale_dev_row": round(dev_row, 5) if math.isfinite(dev_row) else None,
+        "area": float(area) if area is not None and math.isfinite(float(area)) else None,
+        "uuid": meta.get("uuid"),
+        "format": meta.get("format"),
+        "type": meta.get("type"),
+        "errors": errors,
+    }

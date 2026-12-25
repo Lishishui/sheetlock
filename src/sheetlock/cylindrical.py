@@ -153,8 +153,24 @@ class CylindricalFrame:
         r_sub = map_coordinates(r_world, np.stack([ZI, TI], axis=0), order=1, mode="nearest")
         ZG, TG = np.meshgrid(z_grid, t_grid, indexing="ij")
         zz, yy, xx = self.to_zyx(ZG, TG, r_sub)
-        inv = 1.0 / float(grid_step_vx)
-        return xx.astype(np.float32), yy.astype(np.float32), zz.astype(np.float32), (inv, inv)
+
+        # Measure actual median row (v/z) and column (u/theta) spacing so meta.json
+        # scale passes vc_reader's checkScale() with <1% deviation.
+        pts = np.stack([xx, yy, zz], axis=-1)
+        if pts.shape[0] > 1:
+            step_row = float(np.median(np.linalg.norm(np.diff(pts, axis=0), axis=-1)))
+        else:
+            step_row = float(grid_step_vx)
+        if pts.shape[1] > 1:
+            step_col = float(np.median(np.linalg.norm(np.diff(pts, axis=1), axis=-1)))
+        else:
+            step_col = float(grid_step_vx)
+        if not np.isfinite(step_row) or step_row <= 1e-6:
+            step_row = float(grid_step_vx)
+        if not np.isfinite(step_col) or step_col <= 1e-6:
+            step_col = float(grid_step_vx)
+        # File order in meta.json is [scale_x (cols), scale_y (rows)] per vc_reader tifxyz.cpp
+        return xx.astype(np.float32), yy.astype(np.float32), zz.astype(np.float32), (1.0 / step_col, 1.0 / step_row)
 
     def project_tifxyz_to_r_index(
         self,

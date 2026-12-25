@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.ndimage import map_coordinates, zoom
@@ -14,43 +14,119 @@ from scipy.sparse.csgraph import breadth_first_order, maximum_flow
 # Exact Euclidean projection onto separated sheet ordering (PAVA)
 # ---------------------------------------------------------------------------
 
-def _pava_nondecreasing_1d(y: np.ndarray) -> np.ndarray:
-    """Pool Adjacent Violators Algorithm: argmin_{u_0 <= ... <= u_{K-1}} ||u - y||^2."""
-    K = y.shape[0]
-    vals = np.empty(K, dtype=np.float64)
-    weights = np.empty(K, dtype=np.float64)
-    starts = np.empty(K, dtype=np.int64)
-    n_blocks = 0
+def _pava_nondecreasing_list(y: list[float]) -> list[float]:
+    """Allocation-light Pool Adjacent Violators Algorithm on a Python float list."""
+    K = len(y)
+    vals: list[float] = []
+    weights: list[float] = []
+    starts: list[int] = []
     for i in range(K):
-        vals[n_blocks] = float(y[i])
-        weights[n_blocks] = 1.0
-        starts[n_blocks] = i
-        n_blocks += 1
-        while n_blocks >= 2 and vals[n_blocks - 2] > vals[n_blocks - 1]:
-            w_sum = weights[n_blocks - 2] + weights[n_blocks - 1]
-            vals[n_blocks - 2] = (
-                vals[n_blocks - 2] * weights[n_blocks - 2]
-                + vals[n_blocks - 1] * weights[n_blocks - 1]
-            ) / w_sum
-            weights[n_blocks - 2] = w_sum
-            n_blocks -= 1
-    out = np.empty(K, dtype=np.float64)
+        vals.append(y[i])
+        weights.append(1.0)
+        starts.append(i)
+        while len(vals) >= 2 and vals[-2] > vals[-1]:
+            w_sum = weights[-2] + weights[-1]
+            vals[-2] = (vals[-2] * weights[-2] + vals[-1] * weights[-1]) / w_sum
+            weights[-2] = w_sum
+            vals.pop()
+            weights.pop()
+            starts.pop()
+    out = [0.0] * K
+    n_blocks = len(vals)
     for b in range(n_blocks):
         s = starts[b]
         e = starts[b + 1] if b + 1 < n_blocks else K
-        out[s:e] = vals[b]
+        v = vals[b]
+        for idx in range(s, e):
+            out[idx] = v
+    return out
+
+
+def _pava_nondecreasing_1d(y: np.ndarray) -> np.ndarray:
+    """Pool Adjacent Violators Algorithm: argmin_{u_0 <= ... <= u_{K-1}} ||u - y||^2."""
+    return np.asarray(_pava_nondecreasing_list([float(v) for v in y]), dtype=np.float64)
+
+
+def _normalize_pair_bounds_float(
+    K: int,
+    d_min: float | Sequence[float] | np.ndarray,
+    d_max: Optional[float | Sequence[float] | np.ndarray] = None,
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Normalize scalar or length-(K-1) separation bounds to float64 arrays."""
+    if K <= 1:
+        return np.zeros(0, dtype=np.float64), None
+    n_pairs = K - 1
+    if np.ndim(d_min) == 0:
+        d_min_arr = np.full(n_pairs, float(d_min), dtype=np.float64)
+    else:
+        d_min_arr = np.asarray(d_min, dtype=np.float64).ravel()
+        if d_min_arr.size != n_pairs:
+            raise ValueError(f"Expected d_min of length {n_pairs} (K-1), got {d_min_arr.size}")
+    if d_max is None:
+        return d_min_arr, None
+    if np.ndim(d_max) == 0:
+        d_max_arr = np.full(n_pairs, float(d_max), dtype=np.float64)
+    else:
+        d_max_arr = np.asarray(d_max, dtype=np.float64).ravel()
+        if d_max_arr.size != n_pairs:
+            raise ValueError(f"Expected d_max of length {n_pairs} (K-1), got {d_max_arr.size}")
+    if np.any(d_max_arr < d_min_arr):
+        raise ValueError(f"d_max < d_min detected: d_min={d_min_arr}, d_max={d_max_arr}")
+    return d_min_arr, d_max_arr
+
+
+def _normalize_pair_bounds_int(
+    K: int,
+    d_min: int | Sequence[int] | np.ndarray,
+    d_max: Optional[int | Sequence[int] | np.ndarray] = None,
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Normalize scalar or length-(K-1) integer separation bounds to int32 arrays."""
+    d_min_f, d_max_f = _normalize_pair_bounds_float(K, d_min, d_max)
+    d_min_i = np.rint(d_min_f).astype(np.int32)
+    d_max_i = np.rint(d_max_f).astype(np.int32) if d_max_f is not None else None
+    return d_min_i, d_max_i
+
+
+def infer_pair_d_max(
+    seed_r_kz: np.ndarray,
+    base_d_max: int,
+    void_factor: float = 1.35,
+    min_pad: int = 8,
+) -> np.ndarray:
+    """Compute adaptive per-pair upper separation bounds `d_max[k]` from seed gaps.
+
+    For normal sheet spacing (`median_gap <= base_d_max`), keeps `base_d_max` tight.
+    When adjacent seeds span a wide physical air void (`median_gap > base_d_max`),
+    widens ONLY that pair's upper bound so coupling does not pull adjacent wraps
+    across the void.
+    """
+    sr = np.asarray(seed_r_kz, dtype=np.float64)
+    if sr.ndim != 2:
+        raise ValueError(f"Expected seed_r_kz shape (K, Nz), got {sr.shape}")
+    K = sr.shape[0]
+    if K <= 1:
+        return np.zeros(0, dtype=np.int32)
+    out = np.full(K - 1, int(base_d_max), dtype=np.int32)
+    for k in range(K - 1):
+        gaps = sr[k + 1] - sr[k]
+        fin = np.isfinite(gaps)
+        if np.any(fin):
+            med_gap = float(np.median(gaps[fin]))
+            if med_gap > float(base_d_max):
+                out[k] = max(int(base_d_max), int(np.ceil(med_gap * float(void_factor))) + int(min_pad))
     return out
 
 
 def project_separated_sheets(
     r_stack: np.ndarray,
-    d_min: float,
-    d_max: Optional[float] = None,
+    d_min: float | Sequence[float] | np.ndarray,
+    d_max: Optional[float | Sequence[float] | np.ndarray] = None,
     n_dykstra: int = 8,
 ) -> np.ndarray:
-    """Exact Euclidean projection onto {r[k+1] - r[k] >= d_min} (and optionally <= d_max).
+    """Exact Euclidean projection onto {d_min[k] <= r[k+1] - r[k] <= d_max[k]}.
 
-    Accepts shape `(K, ...)` with sheets along axis 0.
+    Vectorized feasibility screen skips already-feasible columns in C speed;
+    only violating columns run allocation-free Python-list PAVA / Dykstra projection.
     """
     arr = np.asarray(r_stack, dtype=np.float64)
     orig_shape = arr.shape
@@ -58,37 +134,62 @@ def project_separated_sheets(
     if K <= 1:
         return arr.copy()
 
+    d_min_arr, d_max_arr = _normalize_pair_bounds_float(K, d_min, d_max)
     flat = arr.reshape(K, -1)
-    N = flat.shape[1]
-    shifts_min = np.arange(K, dtype=np.float64)[:, None] * float(d_min)
+    gaps = np.diff(flat, axis=0)
+    if d_max_arr is None:
+        bad_mask = np.any(gaps < (d_min_arr[:, None] - 1e-12), axis=0)
+    else:
+        bad_mask = np.any(
+            (gaps < (d_min_arr[:, None] - 1e-12)) | (gaps > (d_max_arr[:, None] + 1e-12)),
+            axis=0,
+        )
+    if not np.any(bad_mask):
+        return arr.copy()
 
-    if d_max is None:
-        out = np.empty_like(flat)
-        shifted = flat - shifts_min
-        for j in range(N):
-            out[:, j] = _pava_nondecreasing_1d(shifted[:, j]) + shifts_min[:, 0]
+    out = flat.copy()
+    bad_idx = np.flatnonzero(bad_mask)
+    s_min = [0.0] + np.cumsum(d_min_arr).tolist()
+
+    if d_max_arr is None:
+        for j in bad_idx.tolist():
+            col = out[:, j]
+            shifted = [float(col[k]) - s_min[k] for k in range(K)]
+            proj = _pava_nondecreasing_list(shifted)
+            for k in range(K):
+                col[k] = proj[k] + s_min[k]
         return out.reshape(orig_shape)
 
-    # Dykstra's alternating projection between C1={r_{k+1}-r_k >= d_min} and C2={r_{k+1}-r_k <= d_max}
-    shifts_max = np.arange(K, dtype=np.float64)[:, None] * float(d_max)
-    out = flat.copy()
-    for j in range(N):
-        x = flat[:, j].copy()
-        p = np.zeros(K, dtype=np.float64)
-        q = np.zeros(K, dtype=np.float64)
+    s_max = [0.0] + np.cumsum(d_max_arr).tolist()
+    zeros_k = [0.0] * K
+    for j in bad_idx.tolist():
+        col = out[:, j]
+        x = [float(col[k]) for k in range(K)]
+        p = zeros_k.copy()
+        q = zeros_k.copy()
         for _ in range(n_dykstra):
-            # Project onto C1: r_k - k*d_min non-decreasing
-            y = _pava_nondecreasing_1d((x + p) - shifts_min[:, 0]) + shifts_min[:, 0]
-            p = (x + p) - y
-            # Project onto C2: r_k - k*d_max non-increasing  <=>  -(r_k - k*d_max) non-decreasing
-            x_new = -_pava_nondecreasing_1d(-(y + q - shifts_max[:, 0])) + shifts_max[:, 0]
-            q = (y + q) - x_new
-            if np.max(np.abs(x_new - x)) < 1e-7:
-                x = x_new
-                break
+            in1 = [x[k] + p[k] - s_min[k] for k in range(K)]
+            py = _pava_nondecreasing_list(in1)
+            y = [py[k] + s_min[k] for k in range(K)]
+            for k in range(K):
+                p[k] = x[k] + p[k] - y[k]
+
+            in2 = [-(y[k] + q[k] - s_max[k]) for k in range(K)]
+            px = _pava_nondecreasing_list(in2)
+            x_new = [-px[k] + s_max[k] for k in range(K)]
+            max_diff = 0.0
+            for k in range(K):
+                q[k] = y[k] + q[k] - x_new[k]
+                diff = abs(x_new[k] - x[k])
+                if diff > max_diff:
+                    max_diff = diff
             x = x_new
-        # Final pass onto C1 to strictly guarantee minimum separation
-        out[:, j] = _pava_nondecreasing_1d(x - shifts_min[:, 0]) + shifts_min[:, 0]
+            if max_diff < 1e-7:
+                break
+        final_in = [x[k] - s_min[k] for k in range(K)]
+        final_p = _pava_nondecreasing_list(final_in)
+        for k in range(K):
+            col[k] = final_p[k] + s_min[k]
     return out.reshape(orig_shape)
 
 
@@ -96,16 +197,74 @@ def project_separated_sheets(
 # Graph-cut optimal multi-surface solver (Li-Wu-Chen-Sonka 2006)
 # ---------------------------------------------------------------------------
 
+def _run_maxflow_bk(
+    n_vars: int,
+    s_caps: np.ndarray,
+    t_caps: np.ndarray,
+    u_edges: np.ndarray,
+    v_edges: np.ndarray,
+    edge_caps: np.ndarray,
+) -> Tuple[np.ndarray, int]:
+    """Solve directed s-t min-cut using C++ Boykov-Kolmogorov (PyMaxflow).
+
+    Returns `(var_in_s_bool[n_vars], max_flow_value)`.
+    """
+    import maxflow
+
+    # PyMaxflow Graph[int] uses C `long` (32-bit signed on Windows LLP64);
+    # clamp individual capacities safely while keeping order intact.
+    g = maxflow.Graph[int](int(n_vars), int(u_edges.size))
+    node_ids = g.add_nodes(int(n_vars))
+
+    # Avoid passing duplicate terminal arcs one-by-one; add exact summed arrays.
+    s_arr = np.asarray(s_caps, dtype=np.int32)
+    t_arr = np.asarray(t_caps, dtype=np.int32)
+    # Match PyMaxflow's buffer dtype (intp / long depending on platform build).
+    try:
+        g.add_grid_tedges(node_ids, s_arr, t_arr)
+    except (TypeError, ValueError):
+        g.add_grid_tedges(node_ids, s_arr.astype(np.int64), t_arr.astype(np.int64))
+
+    if u_edges.size > 0:
+        u_i = np.asarray(u_edges, dtype=np.intp)
+        v_i = np.asarray(v_edges, dtype=np.intp)
+        c_i = np.asarray(edge_caps, dtype=np.int32)
+        z_i = np.zeros(u_i.size, dtype=np.int32)
+        try:
+            g.add_edges(u_i, v_i, c_i, z_i)
+        except (TypeError, ValueError):
+            g.add_edges(
+                u_i.astype(np.int64),
+                v_i.astype(np.int64),
+                c_i.astype(np.int64),
+                z_i.astype(np.int64),
+            )
+
+    flow_val = int(g.maxflow())
+    # In PyMaxflow: segment 0 (False) = SOURCE, segment 1 (True) = SINK
+    in_s = ~np.asarray(g.get_grid_segments(node_ids), dtype=bool)
+    return in_s, flow_val
+
+
+def _has_maxflow() -> bool:
+    try:
+        import maxflow  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def _solve_mincut_graph(
     cost_kstr: np.ndarray,
-    d_min: int,
-    d_max: Optional[int],
+    d_min: int | Sequence[int] | np.ndarray,
+    d_max: Optional[int | Sequence[int] | np.ndarray],
     delta_t: int,
     lam_t: float,
     delta_z: int = 0,
     lam_z: float = 0.0,
     anchor_kst: Optional[np.ndarray] = None,
     cost_scale: int = 256,
+    backend: str = "auto",
 ) -> np.ndarray:
     """Exact Li-Wu-Chen-Sonka (2006) multi-surface s-t min-cut on a 3D grid (K, Nz, Nt, Nb).
 
@@ -131,9 +290,10 @@ def _solve_mincut_graph(
     t_node = n_vars + 1
     n_nodes = n_vars + 2
 
-    # Choose INF safely above max possible sum of finite weights while staying in int32
+    # Choose INF safely above max possible sum of finite weights while staying well inside int32
+    # (PyMaxflow on Windows uses 32-bit C `long` for residual capacities).
     max_abs_cost = float(np.max(np.abs(cost_kstr))) if cost_kstr.size else 1.0
-    inf_cap = int(min(50_000_000, max(1_000_000, int(cost_scale * max_abs_cost * 4 + 100_000))))
+    inf_cap = int(min(10_000_000, max(1_000_000, int(cost_scale * max_abs_cost * 4 + 100_000))))
 
     us_list = []
     vs_list = []
@@ -287,44 +447,80 @@ def _solve_mincut_graph(
         if lam_z > 0:
             add_l1_smoothness(id_a, id_b, anc_a, anc_b, lam_z)
 
-    # 5. Inter-surface separation constraints: d_min <= h_{k+1} - h_k <= d_max
+    # 5. Inter-surface separation constraints: d_min[k] <= h_{k+1} - h_k <= d_max[k]
     if K > 1:
+        d_min_arr, d_max_arr = _normalize_pair_bounds_int(K, d_min, d_max)
         id_lo = col_id0[:-1, :, :]
         id_hi = col_id0[1:, :, :]
         anc_lo = anchor[:-1, :, :]
         anc_hi = anchor[1:, :, :]
-        # h_{k+1} >= h_k + d_min
-        add_lower_bound_constraint(id_lo, id_hi, anc_lo - anc_hi + int(d_min))
-        if d_max is not None:
-            # h_k >= h_{k+1} - d_max
-            add_lower_bound_constraint(id_hi, id_lo, anc_hi - anc_lo - int(d_max))
+        # h_{k+1} >= h_k + d_min[k]
+        add_lower_bound_constraint(id_lo, id_hi, anc_lo - anc_hi + d_min_arr[:, None, None])
+        if d_max_arr is not None:
+            # h_k >= h_{k+1} - d_max[k]
+            add_lower_bound_constraint(id_hi, id_lo, anc_hi - anc_lo - d_max_arr[:, None, None])
 
     all_u = np.concatenate(us_list)
     all_v = np.concatenate(vs_list)
     all_c = np.concatenate(cs_list)
 
-    cap_mat = csr_matrix((all_c, (all_u, all_v)), shape=(n_nodes, n_nodes), dtype=np.int32)
-    cap_mat.sum_duplicates()
+    use_backend = backend.lower()
+    if use_backend == "auto":
+        # Empirical sweet spot: C++ Boykov-Kolmogorov (PyMaxflow) excels on smaller
+        # Stage 1b slabs, while scipy Dinic avoids BK path degeneration on large Stage 1a grids.
+        use_backend = "maxflow" if (_has_maxflow() and n_vars <= 80_000) else "scipy"
 
-    res = maximum_flow(cap_mat, s_node, t_node)
-    residual = cap_mat - res.flow
-    # Keep strictly positive residual edges for BFS reachability from source
-    pos = residual.data > 0
-    if not np.any(pos):
-        in_s = np.zeros(n_nodes, dtype=bool)
-        in_s[s_node] = True
-    else:
-        r_csr = residual.tocoo()
-        pm = r_csr.data > 0
-        adj = csr_matrix(
-            (np.ones(int(pm.sum()), dtype=np.int8), (r_csr.row[pm], r_csr.col[pm])),
-            shape=(n_nodes, n_nodes),
+    if use_backend == "maxflow":
+        s_mask = all_u == s_node
+        t_mask = all_v == t_node
+        int_mask = ~(s_mask | t_mask)
+
+        # Accumulate duplicate terminal edges into dense int64 arrays, cap safely in int32
+        s_caps = np.zeros(n_vars, dtype=np.int64)
+        t_caps = np.zeros(n_vars, dtype=np.int64)
+        if np.any(s_mask):
+            np.add.at(s_caps, all_v[s_mask], all_c[s_mask].astype(np.int64))
+        if np.any(t_mask):
+            np.add.at(t_caps, all_u[t_mask], all_c[t_mask].astype(np.int64))
+        cap_lim = int(min(100_000_000, inf_cap * 4))
+        s_caps = np.minimum(s_caps, cap_lim).astype(np.int32)
+        t_caps = np.minimum(t_caps, cap_lim).astype(np.int32)
+
+        in_s_vars, _ = _run_maxflow_bk(
+            n_vars,
+            s_caps,
+            t_caps,
+            all_u[int_mask],
+            all_v[int_mask],
+            all_c[int_mask],
         )
-        reachable = breadth_first_order(adj, s_node, directed=True, return_predecessors=False)
-        in_s = np.zeros(n_nodes, dtype=bool)
-        in_s[reachable] = True
+        var_in_s = in_s_vars.reshape(K, Nz, Nt, Nb)
+    elif use_backend == "scipy":
+        cap_mat = csr_matrix((all_c, (all_u, all_v)), shape=(n_nodes, n_nodes), dtype=np.int32)
+        cap_mat.sum_duplicates()
 
-    var_in_s = in_s[:n_vars].reshape(K, Nz, Nt, Nb)
+        res = maximum_flow(cap_mat, s_node, t_node)
+        residual = cap_mat - res.flow
+        # Keep strictly positive residual edges for BFS reachability from source
+        pos = residual.data > 0
+        if not np.any(pos):
+            in_s = np.zeros(n_nodes, dtype=bool)
+            in_s[s_node] = True
+        else:
+            r_csr = residual.tocoo()
+            pm = r_csr.data > 0
+            adj = csr_matrix(
+                (np.ones(int(pm.sum()), dtype=np.int8), (r_csr.row[pm], r_csr.col[pm])),
+                shape=(n_nodes, n_nodes),
+            )
+            reachable = breadth_first_order(adj, s_node, directed=True, return_predecessors=False)
+            in_s = np.zeros(n_nodes, dtype=bool)
+            in_s[reachable] = True
+
+        var_in_s = in_s[:n_vars].reshape(K, Nz, Nt, Nb)
+    else:
+        raise ValueError(f"Unknown min-cut backend {backend!r}; expected 'auto', 'maxflow', or 'scipy'")
+
     # Surface index b = count(in_S) - 1 = max {b : (k, z, t, b) in S}
     b_sol = np.sum(var_in_s, axis=-1, dtype=np.int32) - 1
     b_sol = np.clip(b_sol, 0, Nb - 1)
@@ -333,8 +529,8 @@ def _solve_mincut_graph(
 
 def solve_multilayer_mincut_2d(
     cost_knr: np.ndarray,
-    d_min: int,
-    d_max: Optional[int] = None,
+    d_min: int | Sequence[int] | np.ndarray,
+    d_max: Optional[int | Sequence[int] | np.ndarray] = None,
     delta_theta: int = 2,
     lam_theta: float = 0.15,
     seed_r: Optional[np.ndarray] = None,
@@ -343,6 +539,7 @@ def solve_multilayer_mincut_2d(
     anchor_r: Optional[np.ndarray] = None,
     anchor_band: Optional[int] = None,
     cost_scale: int = 256,
+    backend: str = "auto",
 ) -> np.ndarray:
     """Solve 2D coupled multi-surface optimal surface cut for shape `(K, Nt, Nr)`.
 
@@ -376,6 +573,7 @@ def solve_multilayer_mincut_2d(
             lam_t=lam_theta,
             anchor_kst=anc_start[:, None, :],
             cost_scale=cost_scale,
+            backend=backend,
         )
         return sol[:, 0, :]
 
@@ -386,6 +584,7 @@ def solve_multilayer_mincut_2d(
         delta_t=delta_theta,
         lam_t=lam_theta,
         cost_scale=cost_scale,
+        backend=backend,
     )
     return sol[:, 0, :]
 
@@ -447,8 +646,8 @@ def auto_seed_sheets(
 def refine_subvoxel_coupled(
     energy_ztr: np.ndarray,
     r_init_kzt: np.ndarray,
-    d_min: float,
-    d_max: Optional[float] = None,
+    d_min: float | Sequence[float] | np.ndarray,
+    d_max: Optional[float | Sequence[float] | np.ndarray] = None,
     n_iters: int = 80,
     lr: float = 0.35,
     lam_t: float = 0.12,
@@ -575,8 +774,8 @@ def _min_pool_radial(cost_ztr: np.ndarray, cr: int) -> np.ndarray:
 def solve_multilayer_3d(
     energy_ztr: np.ndarray,
     K: int,
-    d_min: int,
-    d_max: Optional[int] = None,
+    d_min: int | Sequence[int] | np.ndarray,
+    d_max: Optional[int | Sequence[int] | np.ndarray] = None,
     seed_r_kz: Optional[np.ndarray] = None,
     seed_t: int = 0,
     seed_weight: float = 10.0,
@@ -598,6 +797,7 @@ def solve_multilayer_3d(
     trend_anchor_weight: float = 0.0,
     detrend_pad: int = 12,
     max_coarse_nodes: int = 160_000,
+    backend: str = "auto",
 ) -> np.ndarray:
     """Solve full 3D coupled multi-surface unwrapping with guaranteed zero crossings.
 
@@ -615,8 +815,11 @@ def solve_multilayer_3d(
 
     energy_raw = np.asarray(energy_ztr, dtype=np.float32)
     Nz, Nt, Nr_raw = energy_raw.shape
+    d_min_arr, d_max_arr = _normalize_pair_bounds_int(K, d_min, d_max)
     if seed_r_kz is None:
-        seed_r_raw = auto_seed_sheets(energy_raw, K=K, d_min=d_min, d_max=d_max, seed_t=seed_t)
+        seed_d_min = int(np.min(d_min_arr)) if d_min_arr.size else 1
+        seed_d_max = int(np.max(d_max_arr)) if d_max_arr is not None and d_max_arr.size else None
+        seed_r_raw = auto_seed_sheets(energy_raw, K=K, d_min=seed_d_min, d_max=seed_d_max, seed_t=seed_t)
     else:
         seed_r_raw = np.asarray(seed_r_kz, dtype=np.float64)
         if seed_r_raw.shape != (K, Nz):
@@ -652,7 +855,7 @@ def solve_multilayer_3d(
             extra_u[tc] = eu
         u_lo = max(-int(shift_zt.max()), int(np.floor(u_vals_min)) - int(detrend_pad))
         u_hi = min(Nr_raw - 1 - int(shift_zt.min()), int(np.ceil(u_vals_max)) + int(detrend_pad))
-        if u_hi <= u_lo + max(2, K * d_min):
+        if u_hi <= u_lo + max(2, int(np.sum(d_min_arr))):
             u_lo = -int(shift_zt.max())
             u_hi = (Nr_raw - 1) - int(shift_zt.min())
         energy, u_min = detrend_volume(energy_raw, shift_zt, u_min=u_lo, u_max=u_hi, fill_value=-1.0)
@@ -713,7 +916,7 @@ def solve_multilayer_3d(
             ct = min(8, ct * 2)
         elif cz < 8 and Nz > 16:
             cz = min(8, cz * 2)
-        elif cr < 4 and Nr >= 48 and (d_min // (cr * 2)) >= 1:
+        elif cr < 4 and Nr >= 48 and (int(np.min(d_min_arr)) if d_min_arr.size else 1) // (cr * 2) >= 1:
             cr *= 2
         else:
             break
@@ -766,10 +969,12 @@ def solve_multilayer_3d(
         coarse_dt = max(1, int(np.ceil(min(delta_theta, 1.5) * ct / float(cr))))
         coarse_dz = max(1, int(np.ceil(min(delta_z, 1.5) * cz / float(cr))))
 
-    d_min_c = max(1, int(np.floor(float(d_min) / float(cr))))
-    d_max_c = int(np.ceil(float(d_max) / float(cr))) if d_max is not None else None
-    if d_max_c is not None and d_max_c < d_min_c:
-        d_max_c = d_min_c
+    d_min_c = np.maximum(1, np.floor(d_min_arr.astype(np.float64) / float(cr)).astype(np.int32))
+    d_max_c = (
+        np.maximum(d_min_c, np.ceil(d_max_arr.astype(np.float64) / float(cr)).astype(np.int32))
+        if d_max_arr is not None
+        else None
+    )
 
     if couple_inter_sheet and K > 1:
         r_coarse_idx = _solve_mincut_graph(
@@ -780,6 +985,7 @@ def solve_multilayer_3d(
             lam_t=lam_t_c,
             delta_z=coarse_dz,
             lam_z=lam_z_c,
+            backend=backend,
         )
     else:
         r_coarse_idx = np.empty((K, nzc, ntc), dtype=np.int32)
@@ -792,6 +998,7 @@ def solve_multilayer_3d(
                 lam_t=lam_t_c,
                 delta_z=coarse_dz,
                 lam_z=lam_z_c,
+                backend=backend,
             )[0]
 
     r_coarse = r_coarse_idx.astype(np.float64) * float(cr) + r_offset_c
@@ -828,7 +1035,7 @@ def solve_multilayer_3d(
         anc_center = np.rint(r_up[:, zs:ze, :]).astype(np.int32)
         if couple_inter_sheet and K > 1:
             # Ensure anchor centers respect separation so narrow band always has a feasible cut
-            anc_center = np.rint(project_separated_sheets(anc_center.astype(np.float64), d_min=d_min)).astype(np.int32)
+            anc_center = np.rint(project_separated_sheets(anc_center.astype(np.float64), d_min=d_min_arr)).astype(np.int32)
         anc_start = np.clip(anc_center - B, 0, max(0, Nr - Nb))
         r_idx = np.clip(anc_start[:, :, :, None] + offsets, 0, Nr - 1)  # (K, zlen, Nt, Nb)
         z_local = np.arange(zs, ze, dtype=np.int32)[None, :, None, None]
@@ -862,13 +1069,14 @@ def solve_multilayer_3d(
         if couple_inter_sheet and K > 1:
             sol_slab = _solve_mincut_graph(
                 sub_cost,
-                d_min=d_min,
-                d_max=d_max,
+                d_min=d_min_arr,
+                d_max=d_max_arr,
                 delta_t=delta_theta,
                 lam_t=lam_theta,
                 delta_z=dz_slab,
                 lam_z=lam_z,
                 anchor_kst=anc_start,
+                backend=backend,
             )
         else:
             sol_slab = np.empty((K, zlen, Nt), dtype=np.int32)
@@ -882,6 +1090,7 @@ def solve_multilayer_3d(
                     delta_z=dz_slab,
                     lam_z=lam_z,
                     anchor_kst=anc_start[k : k + 1],
+                    backend=backend,
                 )[0]
         r_disc[:, zs:ze, :] = sol_slab.astype(np.float64)
 
@@ -889,8 +1098,8 @@ def solve_multilayer_3d(
     r_work = refine_subvoxel_coupled(
         energy_ztr=energy,
         r_init_kzt=r_disc,
-        d_min=float(d_min),
-        d_max=float(d_max) if d_max is not None else None,
+        d_min=d_min_arr.astype(np.float64),
+        d_max=d_max_arr.astype(np.float64) if d_max_arr is not None else None,
         n_iters=refine_iters,
         lam_t=lam_theta,
         lam_z=lam_z,
@@ -905,19 +1114,20 @@ def solve_multilayer_3d(
     if shift_zt is not None:
         r_final = np.clip(r_work + float(u_min) + shift_zt[None, :, :], 0.0, float(Nr_raw - 1))
         if couple_inter_sheet and K > 1:
-            # Exact box+separation projection: clip shifted coords u_k = r_k - k*d_min
-            # to [0, (Nr_raw - 1) - (K - 1)*d_min], which preserves both bounds and gaps.
-            shifts = np.arange(K, dtype=np.float64)[:, None, None] * float(d_min)
-            u_max = float(Nr_raw - 1) - float((K - 1) * d_min)
+            # Exact box+separation projection: clip shifted coords u_k = r_k - sum_{j<k} d_min[j]
+            shifts_1d = np.concatenate([[0.0], np.cumsum(d_min_arr.astype(np.float64))])
+            u_max = float(Nr_raw - 1) - float(shifts_1d[-1])
             if u_max >= 0.0:
-                proj = project_separated_sheets(r_final, d_min=float(d_min))
-                u = np.clip(proj - shifts, 0.0, u_max)
-                r_final = u + shifts
+                proj = project_separated_sheets(r_final, d_min=d_min_arr)
+                u = np.clip(proj - shifts_1d[:, None, None], 0.0, u_max)
+                r_final = u + shifts_1d[:, None, None]
     else:
         r_final = r_work
 
     if couple_inter_sheet and K > 1:
-        min_gap = float(np.min(np.diff(r_final, axis=0)))
-        if min_gap < float(d_min) - 1e-4:
-            raise AssertionError(f"Separation invariant violated: min_gap={min_gap} < d_min={d_min}")
+        gaps = np.diff(r_final, axis=0)
+        viol = gaps < d_min_arr[:, None, None] - 1e-4
+        if np.any(viol):
+            min_gap = float(np.min(gaps - d_min_arr[:, None, None]))
+            raise AssertionError(f"Separation invariant violated: worst margin={min_gap:.4f} vx")
     return r_final

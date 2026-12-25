@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sheetlock"
-version = "0.3.0"
+version = "0.4.0"
 description = "Coupled multi-sheet optimal-surface unwrapper and merger/hole repair solver for Herculaneum papyrus scrolls (Vesuvius Challenge)"
 readme = "README.md"
 license = { text = "MIT" }
@@ -18,10 +18,12 @@ dependencies = [
     "matplotlib>=3.7",
     "tqdm>=4.65",
     "requests>=2.31",
+    "PyMaxflow>=1.3.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
+ink = ["torch>=2.4", "huggingface-hub>=0.25"]
 
 [project.scripts]
 sheetlock = "sheetlock.cli:main"
