@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 from scipy.ndimage import map_coordinates, zoom
@@ -457,6 +457,7 @@ def refine_subvoxel_coupled(
     seed_r_kz: Optional[np.ndarray] = None,
     seed_t: int = 0,
     seed_weight: float = 1.5,
+    extra_seeds: Optional[Dict[int, np.ndarray]] = None,
     couple_inter_sheet: bool = True,
 ) -> np.ndarray:
     """Continuous sub-voxel refinement of coupled sheets `(K, Nz, Nt)`.
@@ -480,6 +481,12 @@ def refine_subvoxel_coupled(
     if couple_inter_sheet and K > 1:
         r = project_separated_sheets(r, d_min=d_min, d_max=d_max)
     r = np.clip(r, 0.0, float(Nr - 1))
+    r_anchor = r.copy()
+
+    # Exact Lipschitz-safe step size so Nesterov never rings on high smoothness/coherence
+    coh_eff = lam_coh if (couple_inter_sheet and K > 1) else 0.0
+    lip_est = 4.0 * (lam_t + lam_z + 2.0 * coh_eff) + 2.0
+    lr_eff = min(float(lr), 0.9 / max(lip_est, 1e-6))
 
     y = r.copy()
     t_mom = 1.0
@@ -520,13 +527,17 @@ def refine_subvoxel_coupled(
             g[1:] -= lam_coh * lap_gap
             g[:-1] += lam_coh * lap_gap
 
-        # Soft seed anchor
+        # Soft seed anchor(s)
         if seed_r_kz is not None and seed_weight > 0:
             g[:, :, seed_t] += seed_weight * (y[:, :, seed_t] - seed_r_kz)
+        if extra_seeds and seed_weight > 0:
+            for t_col, sr_extra in extra_seeds.items():
+                if 0 <= int(t_col) < Nt:
+                    g[:, :, int(t_col)] += seed_weight * (y[:, :, int(t_col)] - sr_extra)
 
-        # Clip step for stability
-        step = np.clip(lr * g, -0.75, 0.75)
-        r_next = y - step
+        # Lipschitz-safe step + ±1.5 vx sub-voxel trust region around Stage 1b topology
+        step = np.clip(lr_eff * g, -0.5, 0.5)
+        r_next = np.clip(y - step, r_anchor - 1.5, r_anchor + 1.5)
         r_next = np.clip(r_next, 0.0, float(Nr - 1))
         if couple_inter_sheet and K > 1:
             r_next = project_separated_sheets(r_next, d_min=d_min, d_max=d_max)
@@ -547,6 +558,20 @@ def refine_subvoxel_coupled(
 # Full 3D coarse-to-fine coupled multi-sheet solver
 # ---------------------------------------------------------------------------
 
+def _min_pool_radial(cost_ztr: np.ndarray, cr: int) -> np.ndarray:
+    """Min-pool cost volume along radial axis in blocks of `cr` to preserve thin sheet ridges."""
+    if cr <= 1:
+        return cost_ztr
+    Nz, Nt, Nr = cost_ztr.shape
+    Nrc = (Nr + cr - 1) // cr
+    out = np.empty((Nz, Nt, Nrc), dtype=cost_ztr.dtype)
+    for j in range(Nrc):
+        rs = j * cr
+        re = min(Nr, rs + cr)
+        out[:, :, j] = cost_ztr[:, :, rs:re].min(axis=2)
+    return out
+
+
 def solve_multilayer_3d(
     energy_ztr: np.ndarray,
     K: int,
@@ -555,6 +580,7 @@ def solve_multilayer_3d(
     seed_r_kz: Optional[np.ndarray] = None,
     seed_t: int = 0,
     seed_weight: float = 10.0,
+    extra_seeds: Optional[Dict[int, np.ndarray]] = None,
     delta_theta: int = 2,
     delta_z: int = 2,
     lam_theta: float = 0.18,
@@ -562,27 +588,27 @@ def solve_multilayer_3d(
     lam_coh: float = 0.35,
     coarse_z_step: int = 4,
     coarse_t_step: int = 4,
-    narrow_band: int = 8,
+    narrow_band: int = 4,
+    slab_z: int = 4,
     refine_iters: int = 80,
     soft_anchors_kzt: Optional[np.ndarray] = None,
     soft_anchor_weight: float = 0.0,
     couple_inter_sheet: bool = True,
     trend_zt: Optional[np.ndarray] = None,
-    detrend_pad: int = 28,
+    detrend_pad: int = 12,
+    max_coarse_nodes: int = 160_000,
 ) -> np.ndarray:
     """Solve full 3D coupled multi-surface unwrapping with guaranteed zero crossings.
 
-    Args:
-        energy_ztr: Sheetness energy in `[0, 1]` of shape `(Nz, Nt, Nr)` (higher = on sheet).
-        K: Number of consecutive wraps to extract.
-        d_min: Hard minimum inter-sheet radial separation (in radial grid indices).
-        d_max: Optional hard maximum inter-sheet radial separation.
-        seed_r_kz: Optional seed radii of shape `(K, Nz)` at column `seed_t`.
-        soft_anchors_kzt: Optional `(K, Nz, Nt)` array (NaN where unanchored) for mesh repair.
-        trend_zt: Optional `(Nz, Nt)` macroscopic CT-derived radial drift to detrend before solving.
+    Stage 1a solves a single joint 3D Li-Wu-Chen-Sonka s-t min-cut on a stride-scaled
+    coarse grid (with automatic radial min-pooling factor `cr` so the entire 3D graph
+    stays tractable without falling back to 2D slices).
 
-    Returns:
-        Sub-voxel radial indices of shape `(K, Nz, Nt)` with zero crossings.
+    Stage 1b refines at full radial resolution using overlapping 3D z-slabs (`slab_z`,
+    overlap=1 slice) stitched seamlessly to preserve axial continuity across noisy scans.
+
+    Stage 2 runs continuous sub-voxel Nesterov refinement with exact box-constrained
+    shifted-PAVA separation projection.
     """
     from sheetlock.energy import detrend_volume
 
@@ -595,6 +621,17 @@ def solve_multilayer_3d(
         if seed_r_raw.shape != (K, Nz):
             raise ValueError(f"seed_r_kz shape {seed_r_raw.shape} != {(K, Nz)}")
 
+    extra_raw: Dict[int, np.ndarray] = {}
+    if extra_seeds:
+        for t_col, arr in extra_seeds.items():
+            tc = int(t_col)
+            if not (0 <= tc < Nt):
+                raise ValueError(f"extra_seeds column {tc} out of range [0, {Nt})")
+            a = np.asarray(arr, dtype=np.float64)
+            if a.shape != (K, Nz):
+                raise ValueError(f"extra_seeds[{tc}] shape {a.shape} != {(K, Nz)}")
+            extra_raw[tc] = a
+
     # Optional detrending by macroscopic CT structure-tensor scroll curvature
     shift_zt: Optional[np.ndarray] = None
     u_min = 0
@@ -604,13 +641,22 @@ def solve_multilayer_3d(
             raise ValueError(f"trend_zt shape {trend_arr.shape} != {(Nz, Nt)}")
         shift_zt = np.rint(trend_arr).astype(np.int32)
         seed_u = seed_r_raw - shift_zt[None, :, seed_t]
-        u_lo = max(-int(shift_zt.max()), int(np.floor(seed_u.min())) - int(detrend_pad))
-        u_hi = min(Nr_raw - 1 - int(shift_zt.min()), int(np.ceil(seed_u.max())) + int(detrend_pad))
+        u_vals_min = float(seed_u.min())
+        u_vals_max = float(seed_u.max())
+        extra_u: Dict[int, np.ndarray] = {}
+        for tc, arr in extra_raw.items():
+            eu = arr - shift_zt[None, :, tc]
+            u_vals_min = min(u_vals_min, float(eu.min()))
+            u_vals_max = max(u_vals_max, float(eu.max()))
+            extra_u[tc] = eu
+        u_lo = max(-int(shift_zt.max()), int(np.floor(u_vals_min)) - int(detrend_pad))
+        u_hi = min(Nr_raw - 1 - int(shift_zt.min()), int(np.ceil(u_vals_max)) + int(detrend_pad))
         if u_hi <= u_lo + max(2, K * d_min):
             u_lo = -int(shift_zt.max())
             u_hi = (Nr_raw - 1) - int(shift_zt.min())
         energy, u_min = detrend_volume(energy_raw, shift_zt, u_min=u_lo, u_max=u_hi, fill_value=-1.0)
         seed_r = seed_u - float(u_min)
+        extra_work: Dict[int, np.ndarray] = {tc: eu - float(u_min) for tc, eu in extra_u.items()}
         if soft_anchors_kzt is not None:
             soft_anchors_work = soft_anchors_kzt - shift_zt[None, :, :] - float(u_min)
         else:
@@ -618,26 +664,49 @@ def solve_multilayer_3d(
     else:
         energy = energy_raw
         seed_r = seed_r_raw
+        extra_work = extra_raw
         soft_anchors_work = soft_anchors_kzt
 
     _, _, Nr = energy.shape
-
-    # Build base cost volume (lower = better)
     base_cost = (-energy).astype(np.float64)
 
-    # Stage 1a: Coarse 3D global topology lock via single joint s-t min-cut
+    # Combine all seed columns for convenient pinning
+    all_seeds: Dict[int, np.ndarray] = {int(seed_t): seed_r}
+    all_seeds.update(extra_work)
+
+    # Stage 1a: Guaranteed TRUE 3D joint coarse s-t min-cut
     cz = max(1, min(coarse_z_step, Nz))
     ct = max(1, min(coarse_t_step, Nt))
-    z_idx_c = np.arange(0, Nz, cz)
-    if z_idx_c[-1] != Nz - 1 and Nz > 1:
-        z_idx_c = np.append(z_idx_c, Nz - 1)
-    t_idx_c = np.arange(0, Nt, ct)
-    if t_idx_c[-1] != Nt - 1 and Nt > 1:
-        t_idx_c = np.append(t_idx_c, Nt - 1)
+    cr = 1
+
+    def _grid_indices(length: int, step: int) -> np.ndarray:
+        idx = np.arange(0, length, step)
+        if length > 1 and idx[-1] != length - 1:
+            idx = np.append(idx, length - 1)
+        return idx
+
+    z_idx_c = _grid_indices(Nz, cz)
+    t_idx_c = _grid_indices(Nt, ct)
+    nrc = (Nr + cr - 1) // cr
+    # Automatically pick radial coarsening cr (then ct, cz) so the full 3D graph fits budget
+    while K * z_idx_c.size * t_idx_c.size * nrc > max_coarse_nodes:
+        if cr < 2 and Nr >= 24:
+            cr = 2
+        elif ct < 8 and Nt > 16:
+            ct = min(8, ct * 2)
+        elif cz < 8 and Nz > 16:
+            cz = min(8, cz * 2)
+        elif cr < 4 and Nr >= 48 and (d_min // (cr * 2)) >= 1:
+            cr *= 2
+        else:
+            break
+        z_idx_c = _grid_indices(Nz, cz)
+        t_idx_c = _grid_indices(Nt, ct)
+        nrc = (Nr + cr - 1) // cr
 
     # Block-average base_cost over each coarse (cz, ct) cell (avoid aliasing thin sheets)
     nzc, ntc = z_idx_c.size, t_idx_c.size
-    c_coarse = np.empty((nzc, ntc, Nr), dtype=np.float64)
+    c_coarse_fullr = np.empty((nzc, ntc, Nr), dtype=np.float64)
     z_bounds = np.clip(np.rint(0.5 * (np.r_[z_idx_c[0], z_idx_c[:-1]] + z_idx_c)).astype(int), 0, Nz - 1)
     z_ends = np.r_[z_bounds[1:], Nz]
     t_bounds = np.clip(np.rint(0.5 * (np.r_[t_idx_c[0], t_idx_c[:-1]] + t_idx_c)).astype(int), 0, Nt - 1)
@@ -646,15 +715,20 @@ def solve_multilayer_3d(
         zs, ze = int(z_bounds[j]), max(int(z_bounds[j]) + 1, int(z_ends[j]))
         for i in range(ntc):
             ts, te = int(t_bounds[i]), max(int(t_bounds[i]) + 1, int(t_ends[i]))
-            c_coarse[j, i] = base_cost[zs:ze, ts:te].mean(axis=(0, 1))
+            c_coarse_fullr[j, i] = base_cost[zs:ze, ts:te].mean(axis=(0, 1))
 
+    # Min-pool radially when cr > 1 so thin bright papyrus ridges survive coarsening
+    c_coarse = _min_pool_radial(c_coarse_fullr, cr)
+    nrc = c_coarse.shape[2]
     cost_kstr_c = np.repeat(c_coarse[None, ...], K, axis=0)
-    n_coarse_nodes = K * nzc * ntc * Nr
 
-    seed_t_c = int(np.argmin(np.abs(t_idx_c - seed_t)))
-    rs_full = np.arange(Nr, dtype=np.float64)[None, :]
-    for j, z_real in enumerate(z_idx_c):
-        cost_kstr_c[:, j, seed_t_c, :] += float(seed_weight) * np.abs(rs_full - seed_r[:, z_real, None])
+    rs_c = np.arange(nrc, dtype=np.float64)[None, :]
+    r_offset_c = 0.5 * float(cr - 1)
+    for tc, sr_arr in all_seeds.items():
+        ti_c = int(np.argmin(np.abs(t_idx_c - tc)))
+        for j, z_real in enumerate(z_idx_c):
+            sr_c = (sr_arr[:, z_real, None] - r_offset_c) / float(cr)
+            cost_kstr_c[:, j, ti_c, :] += (float(seed_weight) * float(cr)) * np.abs(rs_c - sr_c)
 
     if soft_anchors_work is not None and soft_anchor_weight > 0:
         for j, z_real in enumerate(z_idx_c):
@@ -662,108 +736,137 @@ def solve_multilayer_3d(
                 for k in range(K):
                     av = soft_anchors_work[k, z_real, t_real]
                     if np.isfinite(av):
-                        cost_kstr_c[k, j, i, :] += float(soft_anchor_weight) * np.abs(rs_full[0] - av)
+                        av_c = (av - r_offset_c) / float(cr)
+                        cost_kstr_c[k, j, i, :] += (float(soft_anchor_weight) * float(cr)) * np.abs(rs_c[0] - av_c)
 
-    # Scale smoothness weights inversely by coarse cell stride so discrete penalty
-    # matches the full-resolution objective per unit arc length.
-    lam_t_c = float(lam_theta) / float(ct)
-    lam_z_c = float(lam_z) / float(cz)
+    # Scale smoothness weights for both (ct, cz) stride and radial block factor cr
+    lam_t_c = (float(lam_theta) / float(ct)) * float(cr)
+    lam_z_c = (float(lam_z) / float(cz)) * float(cr)
     if shift_zt is not None:
-        coarse_dt = max(2, ct)
-        coarse_dz = max(2, cz)
+        coarse_dt = max(1, int(np.ceil(max(2, ct) / float(cr))))
+        coarse_dz = max(1, int(np.ceil(max(2, cz) / float(cr))))
     else:
-        coarse_dt = max(1, int(np.ceil(min(delta_theta, 1.5) * ct)))
-        coarse_dz = max(1, int(np.ceil(min(delta_z, 1.5) * cz)))
-    if couple_inter_sheet and K > 1 and n_coarse_nodes <= 160_000:
-        r_coarse = _solve_mincut_graph(
+        coarse_dt = max(1, int(np.ceil(min(delta_theta, 1.5) * ct / float(cr))))
+        coarse_dz = max(1, int(np.ceil(min(delta_z, 1.5) * cz / float(cr))))
+
+    d_min_c = max(1, int(np.floor(float(d_min) / float(cr))))
+    d_max_c = int(np.ceil(float(d_max) / float(cr))) if d_max is not None else None
+    if d_max_c is not None and d_max_c < d_min_c:
+        d_max_c = d_min_c
+
+    if couple_inter_sheet and K > 1:
+        r_coarse_idx = _solve_mincut_graph(
             cost_kstr_c,
-            d_min=d_min,
-            d_max=d_max,
+            d_min=d_min_c,
+            d_max=d_max_c,
             delta_t=coarse_dt,
             lam_t=lam_t_c,
             delta_z=coarse_dz,
             lam_z=lam_z_c,
         )
-    elif K == 1 or not couple_inter_sheet:
-        # Independent solve per sheet
-        r_coarse = np.empty((K, z_idx_c.size, t_idx_c.size), dtype=np.int32)
+    else:
+        r_coarse_idx = np.empty((K, nzc, ntc), dtype=np.int32)
         for k in range(K):
-            r_coarse[k] = _solve_mincut_graph(
+            r_coarse_idx[k] = _solve_mincut_graph(
                 cost_kstr_c[k : k + 1],
-                d_min=d_min,
+                d_min=1,
                 d_max=None,
                 delta_t=coarse_dt,
                 lam_t=lam_t_c,
                 delta_z=coarse_dz,
                 lam_z=lam_z_c,
             )[0]
-    else:
-        # Slice-by-slice 2D coupled solve with full radial resolution (fast on coarse theta)
-        r_coarse = np.empty((K, z_idx_c.size, t_idx_c.size), dtype=np.int32)
-        for j in range(z_idx_c.size):
-            r_coarse[:, j, :] = _solve_mincut_graph(
-                cost_kstr_c[:, j : j + 1, :, :],
-                d_min=d_min,
-                d_max=d_max,
-                delta_t=coarse_dt,
-                lam_t=lam_t_c,
-            )[:, 0, :]
+
+    r_coarse = r_coarse_idx.astype(np.float64) * float(cr) + r_offset_c
 
     # Upsample coarse surface to full (K, Nz, Nt)
     r_up = np.empty((K, Nz, Nt), dtype=np.float64)
-    z_norm = np.interp(np.arange(Nz), z_idx_c, np.arange(z_idx_c.size))
-    t_norm = np.interp(np.arange(Nt), t_idx_c, np.arange(t_idx_c.size))
+    z_norm = np.interp(np.arange(Nz), z_idx_c, np.arange(nzc))
+    t_norm = np.interp(np.arange(Nt), t_idx_c, np.arange(ntc))
     ZG, TG = np.meshgrid(z_norm, t_norm, indexing="ij")
     for k in range(K):
-        r_up[k] = map_coordinates(r_coarse[k].astype(np.float64), np.stack([ZG, TG], axis=0), order=1, mode="nearest")
+        r_up[k] = map_coordinates(r_coarse[k], np.stack([ZG, TG], axis=0), order=1, mode="nearest")
 
-    # Stage 1b: Full-resolution narrow-band coupled 2D min-cut per z-slice
+    # Stage 1b: Full-resolution overlapping 3D z-slab narrow-band min-cut
     r_disc = np.empty((K, Nz, Nt), dtype=np.float64)
     B = int(narrow_band)
     Nb = 2 * B + 1
-    offsets = np.arange(Nb, dtype=np.int32)[None, None, :]
-    t_idx_arr = np.arange(Nt, dtype=np.int32)[None, :, None]
+    offsets = np.arange(Nb, dtype=np.int32)[None, None, None, :]
+    t_idx_4d = np.arange(Nt, dtype=np.int32)[None, None, :, None]
 
-    for zi in range(Nz):
-        anc_center = np.rint(r_up[:, zi, :]).astype(np.int32)
+    sz = max(1, min(int(slab_z), Nz))
+    if sz > 1:
+        while sz > 2 and K * sz * Nt * Nb > 75_000:
+            sz -= 1
+    step_z = max(1, sz - 1) if sz > 1 else 1
+    dz_slab = max(1, int(delta_z)) if sz > 1 else 0
+
+    slab_starts = list(range(0, max(1, Nz - 1), step_z)) if Nz > 1 else [0]
+    if Nz > 1 and slab_starts[-1] + sz < Nz:
+        slab_starts.append(Nz - sz)
+
+    for s_idx, zs in enumerate(slab_starts):
+        ze = min(Nz, zs + sz)
+        zlen = ze - zs
+        anc_center = np.rint(r_up[:, zs:ze, :]).astype(np.int32)
         if couple_inter_sheet and K > 1:
             # Ensure anchor centers respect separation so narrow band always has a feasible cut
             anc_center = np.rint(project_separated_sheets(anc_center.astype(np.float64), d_min=d_min)).astype(np.int32)
         anc_start = np.clip(anc_center - B, 0, max(0, Nr - Nb))
-        r_idx = np.clip(anc_start[:, :, None] + offsets, 0, Nr - 1)
-        sub_cost = base_cost[zi, t_idx_arr, r_idx]  # (K, Nt, Nb)
-        # Weakly tie to the 3D coarse surface for z-coherence
-        sub_cost = sub_cost + 0.04 * np.abs(r_idx.astype(np.float64) - r_up[:, zi, :, None])
-        # Seed pinning at seed_t
-        sub_cost[:, seed_t, :] += float(seed_weight) * np.abs(r_idx[:, seed_t, :].astype(np.float64) - seed_r[:, zi, None])
+        r_idx = np.clip(anc_start[:, :, :, None] + offsets, 0, Nr - 1)  # (K, zlen, Nt, Nb)
+        z_local = np.arange(zs, ze, dtype=np.int32)[None, :, None, None]
+        sub_cost = base_cost[z_local, t_idx_4d, r_idx]  # (K, zlen, Nt, Nb)
+
+        # Weakly tie to the coarse 3D surface for global z-coherence
+        sub_cost = sub_cost + 0.04 * np.abs(r_idx.astype(np.float64) - r_up[:, zs:ze, :, None])
+
+        # Pin overlap slice 0 to previously solved slab for seam-free axial stitching
+        if s_idx > 0:
+            prev_slice = r_disc[:, zs, :]  # (K, Nt)
+            sub_cost[:, 0, :, :] += float(seed_weight) * np.abs(r_idx[:, 0, :, :].astype(np.float64) - prev_slice[:, :, None])
+
+        # Pin all seed columns (including extra_seeds for two-sided bridging)
+        for tc, sr_arr in all_seeds.items():
+            sub_cost[:, :, tc, :] += float(seed_weight) * np.abs(
+                r_idx[:, :, tc, :].astype(np.float64) - sr_arr[:, zs:ze, None]
+            )
+
         if soft_anchors_work is not None and soft_anchor_weight > 0:
-            for k in range(K):
-                av = soft_anchors_work[k, zi, :]
-                fin = np.isfinite(av)
-                if np.any(fin):
-                    sub_cost[k, fin, :] += float(soft_anchor_weight) * np.abs(r_idx[k, fin, :].astype(np.float64) - av[fin, None])
+            for j in range(zlen):
+                zi_abs = zs + j
+                for k in range(K):
+                    av = soft_anchors_work[k, zi_abs, :]
+                    fin = np.isfinite(av)
+                    if np.any(fin):
+                        sub_cost[k, j, fin, :] += float(soft_anchor_weight) * np.abs(
+                            r_idx[k, j, fin, :].astype(np.float64) - av[fin, None]
+                        )
 
         if couple_inter_sheet and K > 1:
-            sol_slice = _solve_mincut_graph(
-                sub_cost[:, None, :, :],
+            sol_slab = _solve_mincut_graph(
+                sub_cost,
                 d_min=d_min,
                 d_max=d_max,
                 delta_t=delta_theta,
                 lam_t=lam_theta,
-                anchor_kst=anc_start[:, None, :],
-            )[:, 0, :]
+                delta_z=dz_slab,
+                lam_z=lam_z,
+                anchor_kst=anc_start,
+            )
         else:
-            sol_slice = np.empty((K, Nt), dtype=np.int32)
+            sol_slab = np.empty((K, zlen, Nt), dtype=np.int32)
             for k in range(K):
-                sol_slice[k] = _solve_mincut_graph(
-                    sub_cost[k : k + 1, None, :, :],
-                    d_min=d_min,
+                sol_slab[k] = _solve_mincut_graph(
+                    sub_cost[k : k + 1],
+                    d_min=1,
                     d_max=None,
                     delta_t=delta_theta,
                     lam_t=lam_theta,
-                    anchor_kst=anc_start[k : k + 1, None, :],
-                )[0, 0, :]
-        r_disc[:, zi, :] = sol_slice.astype(np.float64)
+                    delta_z=dz_slab,
+                    lam_z=lam_z,
+                    anchor_kst=anc_start[k : k + 1],
+                )[0]
+        r_disc[:, zs:ze, :] = sol_slab.astype(np.float64)
 
     # Stage 2: Continuous sub-voxel coupled refinement with exact PAVA projection
     r_work = refine_subvoxel_coupled(
@@ -778,6 +881,7 @@ def solve_multilayer_3d(
         seed_r_kz=seed_r,
         seed_t=seed_t,
         seed_weight=min(seed_weight, 2.0),
+        extra_seeds=extra_work if extra_work else None,
         couple_inter_sheet=couple_inter_sheet,
     )
 

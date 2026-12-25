@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Dict, Optional
 
 import numpy as np
 
@@ -58,8 +58,10 @@ def solve_independent_optimal(
     lam_z: float = 0.25,
     coarse_z_step: int = 4,
     coarse_t_step: int = 4,
-    narrow_band: int = 8,
+    narrow_band: int = 4,
+    slab_z: int = 4,
     refine_iters: int = 80,
+    extra_seeds: Optional[Dict[int, np.ndarray]] = None,
     trend_zt: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Identical min-cut + sub-voxel solver run independently per sheet (K=1, no coupling)."""
@@ -71,6 +73,7 @@ def solve_independent_optimal(
         seed_r_kz=seed_r_kz,
         seed_t=seed_t,
         seed_weight=seed_weight,
+        extra_seeds=extra_seeds,
         delta_theta=delta_theta,
         delta_z=delta_z,
         lam_theta=lam_theta,
@@ -79,6 +82,7 @@ def solve_independent_optimal(
         coarse_z_step=coarse_z_step,
         coarse_t_step=coarse_t_step,
         narrow_band=narrow_band,
+        slab_z=slab_z,
         refine_iters=refine_iters,
         couple_inter_sheet=False,
         trend_zt=trend_zt,

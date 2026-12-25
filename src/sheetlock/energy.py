@@ -116,29 +116,42 @@ def build_sheet_energy(
 
 def estimate_macro_trend(
     ct_cyl: np.ndarray,
-    smooth_sigma: Tuple[float, float, float] = (1.5, 2.5, 1.2),
-    tensor_sigma: Tuple[float, float, float] = (2.0, 6.0, 4.0),
-    slope_smooth_sigma: Tuple[float, float] = (3.0, 8.0),
-    slope_clip: float = 1.5,
+    smooth_sigma: Tuple[float, float, float] = (1.5, 1.2, 1.2),
+    tensor_sigma: Tuple[float, float, float] = (2.0, 5.0, 3.0),
+    slope_smooth_sigma: Tuple[float, float] = (2.0, 5.0),
+    slope_clip: float = 1.8,
 ) -> np.ndarray:
     """Estimate macroscopic radial drift `trend_zt` (Nz, Nt) directly from raw CT.
 
-    Uses the 2D polar structure tensor (CT-only, immune to m7 dropouts):
-    for a ridge I(t, r) = f(r - h(t)), g_t = -h'(t) f' and g_r = f', so
-        h'(t) = -sum_r(g_t * g_r) / (sum_r(g_r^2) + eps).
+    Uses a coherence-weighted Total-Least-Squares (TLS) 2D polar structure tensor
+    (CT-only, immune to m7 dropouts and unbiased under isotropic noise):
+    for a ridge I(t, r) = f(r - h(t)), the minor eigenvector gives
+        h'(t) = -2 * W_tr / (W_rr - W_tt + sqrt((W_rr - W_tt)^2 + 4 * W_tr^2) + eps).
 
+    Adding isotropic noise s^2 * I cancels identically in (W_rr - W_tt) and W_tr,
+    eliminating regression dilution on steep compressed scroll arcs.
     Integrated from t=0 so `trend_zt[:, 0] == 0.0`.
     """
     sm = gaussian_filter(ct_cyl.astype(np.float64, copy=False), sigma=smooth_sigma, mode="nearest")
     gt = np.gradient(sm, axis=1)
     gr = np.gradient(sm, axis=2)
 
+    j_tt = gaussian_filter(gt * gt, sigma=tensor_sigma, mode="nearest")
     j_tr = gaussian_filter(gt * gr, sigma=tensor_sigma, mode="nearest")
     j_rr = gaussian_filter(gr * gr, sigma=tensor_sigma, mode="nearest")
 
-    num_zt = np.sum(j_tr, axis=2)
-    den_zt = np.sum(j_rr, axis=2) + 1e-6
-    slope_zt = -num_zt / den_zt
+    # Local orientation coherence suppresses isotropic noise & empty air voids
+    diff_j = j_rr - j_tt
+    sum_j = j_rr + j_tt
+    coh = (diff_j * diff_j + 4.0 * j_tr * j_tr) / (sum_j * sum_j + 1e-6)
+
+    w_tt = np.sum(coh * j_tt, axis=2)
+    w_tr = np.sum(coh * j_tr, axis=2)
+    w_rr = np.sum(coh * j_rr, axis=2)
+
+    diff = w_rr - w_tt
+    denom = diff + np.sqrt(diff * diff + 4.0 * w_tr * w_tr) + 1e-12
+    slope_zt = (-2.0 * w_tr) / denom
     slope_zt = np.clip(slope_zt, -float(slope_clip), float(slope_clip))
     slope_zt = gaussian_filter(slope_zt, sigma=slope_smooth_sigma, mode="nearest")
     slope_zt = np.clip(slope_zt, -float(slope_clip), float(slope_clip))

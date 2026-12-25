@@ -171,3 +171,84 @@ def test_macro_trend_sign_and_detrended_sloped_scroll():
     assert np.all(np.diff(sol, axis=0) >= 8.0 - 1e-4)
     mae = float(np.mean(np.abs(sol - gt)))
     assert mae < 0.7, f"Detrended sheetlock MAE too high on sloped scroll with hole: {mae}"
+
+
+def test_tls_macro_trend_unbiased_under_noise():
+    """TLS structure tensor recovers slope amplitude within 10% under heavy additive noise."""
+    from sheetlock.energy import estimate_macro_trend
+
+    rng = np.random.default_rng(99)
+    Nz, Nt, Nr = 16, 64, 96
+    ts = np.arange(Nt, dtype=np.float64)
+    drift = -40.0 * (ts / (Nt - 1))
+    gt = np.stack([
+        np.broadcast_to(54.0 + drift, (Nz, Nt)),
+        np.broadcast_to(66.0 + drift, (Nz, Nt)),
+        np.broadcast_to(78.0 + drift, (Nz, Nt)),
+    ], axis=0)
+    rs = np.arange(Nr, dtype=np.float64)[None, None, :]
+    ct = np.zeros((Nz, Nt, Nr), dtype=np.float32)
+    for k in range(3):
+        ct += 80.0 * np.exp(-0.5 * ((rs - gt[k, :, :, None]) / 1.5) ** 2)
+    # Add heavy isotropic Gaussian noise (std = 20, SNR = 4)
+    ct += rng.normal(0.0, 20.0, size=ct.shape).astype(np.float32)
+
+    trend = estimate_macro_trend(ct)
+    mid_end = float(trend[Nz // 2, -1])
+    rel_err = abs(mid_end - drift[-1]) / abs(drift[-1])
+    assert rel_err < 0.10, f"TLS diluted under noise: got {mid_end:.2f} vs {drift[-1]:.2f} (rel_err={rel_err:.3f})"
+
+
+def test_3d_stage1b_eliminates_single_slice_glitch():
+    """Overlapping 3D z-slabs suppress an isolated corrupted z-slice (no horizontal streak)."""
+    Nz, Nt, Nr = 12, 32, 48
+    gt = np.stack([
+        np.full((Nz, Nt), 12.0),
+        np.full((Nz, Nt), 24.0),
+        np.full((Nz, Nt), 36.0),
+    ], axis=0)
+    rs = np.arange(Nr, dtype=np.float64)[None, None, :]
+    energy = np.zeros((Nz, Nt, Nr), dtype=np.float32)
+    for k in range(3):
+        energy += np.exp(-0.5 * ((rs - gt[k, :, :, None]) / 1.2) ** 2)
+
+    # Corrupt slice z=5 across the middle arc with misleading shifted ridges (+6 vx)
+    energy[5, 8:24, :] = 0.0
+    for k in range(3):
+        energy[5, 8:24, :] += 1.0 * np.exp(-0.5 * ((rs[0, 0, :] - (gt[k, 5, 0] + 6.0)) / 1.2) ** 2)[None, :]
+
+    sol = solve_multilayer_3d(
+        energy, K=3, d_min=8, d_max=16, seed_r_kz=gt[:, :, 0],
+        delta_theta=2, delta_z=1, lam_theta=0.18, lam_z=0.35, lam_coh=0.30,
+        coarse_z_step=4, coarse_t_step=4, narrow_band=6, slab_z=4,
+    )
+    assert np.all(np.diff(sol, axis=0) >= 8.0 - 1e-4)
+    max_dz = float(np.max(np.abs(np.diff(sol, axis=1))))
+    assert max_dz <= 1.5, f"Single corrupted slice caused axial discontinuity max_dz={max_dz:.2f}"
+
+
+def test_two_sided_bridging_extra_seeds():
+    """Anchoring both t=0 and t=Nt-1 via extra_seeds keeps sloped wraps locked across a hole."""
+    Nz, Nt, Nr = 8, 48, 48
+    ts = np.arange(Nt, dtype=np.float64)
+    gt = np.stack([
+        np.broadcast_to(10.0 + 3.0 * np.sin(ts / 12.0), (Nz, Nt)),
+        np.broadcast_to(22.0 + 3.0 * np.sin(ts / 12.0), (Nz, Nt)),
+        np.broadcast_to(34.0 + 3.0 * np.sin(ts / 12.0), (Nz, Nt)),
+    ], axis=0)
+    rs = np.arange(Nr, dtype=np.float64)[None, None, :]
+    energy = np.zeros((Nz, Nt, Nr), dtype=np.float32)
+    for k in range(3):
+        energy += np.exp(-0.5 * ((rs - gt[k, :, :, None]) / 1.2) ** 2)
+    # Wipe sheet 1 inside t=16..32
+    energy[:, 16:32, 18:30] = 0.0
+
+    sol = solve_multilayer_3d(
+        energy, K=3, d_min=8, d_max=16, seed_r_kz=gt[:, :, 0],
+        extra_seeds={Nt - 1: gt[:, :, -1]},
+        delta_theta=2, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
+        coarse_z_step=4, coarse_t_step=4, slab_z=4,
+    )
+    assert np.all(np.diff(sol, axis=0) >= 8.0 - 1e-4)
+    mae = float(np.mean(np.abs(sol - gt)))
+    assert mae < 0.5, f"Two-sided bridging MAE too high: {mae:.3f}"

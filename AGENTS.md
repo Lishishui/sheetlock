@@ -1,14 +1,14 @@
 # AGENTS.md — `sheetlock`
 
-> Updated 2026-12-25. Handoff guide for humans and AI agents working in `f:\ai\test\sheetlock`.
+> Updated 2026-12-25 (`v0.2.0`). Handoff guide for humans and AI agents working in `f:\ai\test\sheetlock`.
 
 ## What This Project Does
 `sheetlock` is an open-source (MIT) coupled multi-sheet optimal-surface unwrapper and merger/hole repair solver for Herculaneum papyrus scrolls (Vesuvius Challenge 2026 Open Problem #2: *"Meshes: adding connectivity"*).
 
 It combines:
-1. **CT-only polar structure-tensor detrending** (`estimate_macro_trend`, `detrend_volume` in `src/sheetlock/energy.py`) to remove macroscopic elliptical scroll curvature before graph-cut regularization (immune to `m7` dropouts).
+1. **Unbiased TLS polar structure-tensor detrending** (`estimate_macro_trend`, `detrend_volume` in `src/sheetlock/energy.py`) to remove macroscopic elliptical scroll curvature without isotropic-noise regression dilution (immune to `m7` dropouts; `corr = 0.951–0.998` on `PHerc. 0139`).
 2. **Confidence-gated CT + surface-prediction fusion** (`build_sheet_energy` in `src/sheetlock/energy.py`) preserving sharp `m7` peaks while filling dropouts with radial ridge sheetness.
-3. **Coarse-to-fine coupled Li–Wu–Chen–Sonka $s$-$t$ min-cut** (`src/sheetlock/solver.py`) using `scipy.sparse.csgraph.maximum_flow`, with hard inter-sheet separation (`d_min <= r_{k+1} - r_k <= d_max`), stride-scaled coarse smoothness (`lam_t / ct`, `lam_z / cz`), and exact box-constrained shifted-PAVA sub-voxel refinement.
+3. **True 3D coarse-to-fine coupled Li–Wu–Chen–Sonka $s$-$t$ min-cut** (`src/sheetlock/solver.py`) using `scipy.sparse.csgraph.maximum_flow`: automatic radial min-pooling (`cr`) in Stage 1a, overlapping 3D `z`-slabs (`slab_z=4`, `overlap=1`) in Stage 1b, optional `extra_seeds` two-sided bridging, and Lipschitz-safe box-constrained shifted-PAVA sub-voxel refinement in Stage 2 (`±1.5 vx` trust region).
 4. **Direct HTTPS S3 Zarr v2 streaming + VC3D `tifxyz` I/O** (`src/sheetlock/io_s3.py`), supporting uncompressed and Blosc-zstd chunks without requiring C++ `vc_reader` compilation.
 
 ## Directory Map

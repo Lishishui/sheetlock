@@ -608,6 +608,89 @@ def make_fig1_pherc0139(r1_art: dict, r1_met: dict, r2_art: dict, r2_met: dict) 
     )
 
 
+def run_pherc0139_two_sided_bridge(r1_art: dict) -> dict:
+    """Two-sided endpoint bridging (t=0 and t=Nt-1 anchored) on PHerc. 0139 R1 intact and with 64x28 hole."""
+    print("\n=== Running PHerc0139_R1 Two-Sided Bridge (t=0 & t=Nt-1 anchored) ===")
+    ct_cyl = r1_art["ct_cyl"]
+    m7_orig = r1_art["m7_cyl"]
+    gt_kzt = r1_art["gt_kzt"]
+    seed_l = r1_art["seed_r"]
+    d_min, d_max = r1_art["d_min"], r1_art["d_max"]
+    trend_zt = r1_art["trend_zt"]
+    K, Nz, Nt = gt_kzt.shape
+    seed_r_end = fill_seed_nans(gt_kzt[:, :, -1], seed_l)
+    extra = {Nt - 1: seed_r_end}
+
+    # Intact real m7 + CT
+    e_intact = build_sheet_energy(ct_cyl, m7_orig, w_surf=1.0, w_ct=0.35)
+    t0 = time.perf_counter()
+    ind_intact = solve_independent_optimal(
+        e_intact, seed_l, seed_t=0, extra_seeds=extra,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt,
+    )
+    t_ind = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    sl_intact = solve_multilayer_3d(
+        e_intact, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_l, seed_t=0, extra_seeds=extra,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt,
+    )
+    t_sl = time.perf_counter() - t0
+
+    # With 64x28 masked m7 dropout across w026..w029
+    t0_h, t1_h = 96, 160
+    mid_r_vals = gt_kzt[1:5, :, t0_h:t1_h]
+    r0_h = max(0, int(np.floor(np.nanmin(mid_r_vals))) - 4)
+    r1_h = min(ct_cyl.shape[2], int(np.ceil(np.nanmax(mid_r_vals))) + 4)
+    m7_masked = m7_orig.copy()
+    m7_masked[:, t0_h:t1_h, r0_h:r1_h] = 0.0
+    hole_mask = np.zeros((K, Nz, Nt), dtype=bool)
+    hole_mask[1:5, :, t0_h:t1_h] = True
+    e_hole = build_sheet_energy(ct_cyl, m7_masked, w_surf=1.0, w_ct=0.45)
+
+    ind_hole = solve_independent_optimal(
+        e_hole, seed_l, seed_t=0, extra_seeds=extra,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt,
+    )
+    sl_hole = solve_multilayer_3d(
+        e_hole, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_l, seed_t=0, extra_seeds=extra,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, trend_zt=trend_zt,
+    )
+
+    assert int(np.sum(np.diff(sl_intact, axis=0) < 0.5)) == 0
+    assert int(np.sum(np.diff(sl_hole, axis=0) < 0.5)) == 0
+
+    metrics = {
+        "region": "PHerc0139_R1_two_sided_bridge",
+        "hole_box_t_r": [t0_h, t1_h, r0_h, r1_h],
+        "methods": {
+            "independent_intact": {**evaluate_vs_gt(ind_intact, gt_kzt), "runtime_s": round(t_ind, 2)},
+            "sheetlock_intact": {**evaluate_vs_gt(sl_intact, gt_kzt), "runtime_s": round(t_sl, 2)},
+            "independent_hole_ct_m7": evaluate_vs_gt(ind_hole, gt_kzt, hole_mask_kzt=hole_mask),
+            "sheetlock_hole_ct_m7": evaluate_vs_gt(sl_hole, gt_kzt, hole_mask_kzt=hole_mask),
+        },
+    }
+    for mname, md in metrics["methods"].items():
+        h_str = f" | HOLE MAE={md['hole_mae_vx']:5.2f} vx" if "hole_mae_vx" in md else ""
+        print(f"  {mname:24s} | MAE={md['mae_vx']:5.2f} vx ({md['mae_um']:5.1f} um){h_str} | jump={md['sheet_jump_rate_pct']:5.2f}% | cross={md['crossings']:4d}")
+
+    mid = Nz // 2
+    plot_polar_comparison(
+        ct_cyl[mid],
+        m7_masked[mid],
+        {
+            "Ground Truth (w025–w030)": gt_kzt[:, mid, :],
+            f"Two-sided Independent (intact) — MAE {metrics['methods']['independent_intact']['mae_vx']:.2f} vx, jump {metrics['methods']['independent_intact']['sheet_jump_rate_pct']:.1f}%, {metrics['methods']['independent_intact']['crossings']} crossings": ind_intact[:, mid, :],
+            f"Two-sided sheetlock (intact) — MAE {metrics['methods']['sheetlock_intact']['mae_vx']:.2f} vx, jump {metrics['methods']['sheetlock_intact']['sheet_jump_rate_pct']:.1f}%, 0 crossings": sl_intact[:, mid, :],
+            f"Two-sided sheetlock (64×28 masked hole, CT+m7) — hole MAE {metrics['methods']['sheetlock_hole_ct_m7']['hole_mae_vx']:.2f} vx, jump {metrics['methods']['sheetlock_hole_ct_m7']['sheet_jump_rate_pct']:.1f}%, 0 crossings": sl_hole[:, mid, :],
+        },
+        title="PHerc. 0139 Region 1 — Two-Sided Endpoint Bridging (t=0 & t=255 anchored, z = 5224)",
+        out_path=FIG_DIR / "fig5_pherc0139_two_sided_bridge.png",
+        hole_box=(t0_h, t1_h, r0_h, r1_h),
+        dt_label="theta index (arc spanning ~46°, 512 vx wide)",
+    )
+    return metrics
+
+
 def main() -> None:
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -628,15 +711,18 @@ def main() -> None:
     )
     make_fig1_pherc0139(r1_art, r1_met, r2_art, r2_met)
     hole_met = run_hole_bridging_stress_test(r1_art)
+    bridge_met = run_pherc0139_two_sided_bridge(r1_art)
     s211_met = run_pherc0211_first_letters()
     s332_met = run_pherc0332_cross_scroll()
 
     results = {
+        "version": "0.2.0",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "benchmarks": {
             "pherc0139_r1": r1_met,
             "pherc0139_r2": r2_met,
             "pherc0139_hole_bridging": hole_met,
+            "pherc0139_two_sided_bridge": bridge_met,
             "pherc0211_first_letters": s211_met,
             "pherc0332_auto_seed": s332_met,
         },
