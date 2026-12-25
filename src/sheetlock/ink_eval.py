@@ -392,3 +392,43 @@ def predict_ink_map(
 
     pred = (acc / np.maximum(wacc, 1e-8))[:H, :W].astype(np.float32)
     return pred
+
+
+def predict_ink_map_multioffset(
+    vol_dhw: np.ndarray,
+    model,
+    device,
+    *,
+    layer_starts: Sequence[int] = (4, 6, 8),
+    input_depth: int = 17,
+    tile_size: int = 128,
+    stride: int = 64,
+    norm_scope: str = "patch",
+    blend: str = "hann",
+    batch_size: int = 8,
+    apply_sigmoid: bool = True,
+) -> np.ndarray:
+    """Average `scrollprize/ink_9um` predictions across multiple Z offsets.
+
+    Matches upstream `scrollprize/ink_9um` guidance for `z_window_jitter_max_offset: 2`
+    to stabilize predictions against ±2 vx surface placement shifts.
+    """
+    if not layer_starts:
+        raise ValueError("layer_starts must be non-empty")
+    acc = None
+    for ls in layer_starts:
+        p = predict_ink_map(
+            vol_dhw,
+            model,
+            device,
+            layer_start=int(ls),
+            input_depth=input_depth,
+            tile_size=tile_size,
+            stride=stride,
+            norm_scope=norm_scope,
+            blend=blend,
+            batch_size=batch_size,
+            apply_sigmoid=apply_sigmoid,
+        )
+        acc = p.astype(np.float64) if acc is None else (acc + p)
+    return (acc / float(len(layer_starts))).astype(np.float32)

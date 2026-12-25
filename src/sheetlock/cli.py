@@ -19,7 +19,13 @@ from sheetlock.io_s3 import (
     write_tifxyz,
 )
 from sheetlock.render import plot_polar_comparison
-from sheetlock.solver import auto_seed_sheets, infer_pair_d_max, solve_multilayer_3d
+from sheetlock.solver import (
+    auto_seed_sheets,
+    compute_sheet_validity_mask,
+    infer_pair_d_max,
+    solve_multilayer_3d,
+    solve_tiled_z_3d,
+)
 from sheetlock.surface_volume import render_surface_volume_cyl, write_surface_volume_ome_zarr
 
 
@@ -39,70 +45,134 @@ def _cmd_solve(args: argparse.Namespace) -> None:
     r_coords = np.arange(args.r0, args.r1, args.dr, dtype=np.float64)
     frame = CylindricalFrame(umb.center_xy, z_coords, theta_coords, r_coords)
 
-    bz0, bz1, by0, by1, bx0, bx1 = frame.bounding_box_zyx(pad=4)
-    ct_box = ct_vol.read_box(bz0, bz1, by0, by1, bx0, bx1)
-    ct_cyl = frame.resample_volume(ct_box, (bz0, by0, bx0), order=1)
-
+    align_lag = not getattr(args, "no_align_ct_lag", False)
+    streaming_stats = None
+    ct_cyl = None
     surf_cyl = None
-    if surf_vol is not None:
-        s_box = surf_vol.read_box(bz0, bz1, by0, by1, bx0, bx1)
-        surf_cyl = frame.resample_volume(s_box, (bz0, by0, bx0), order=1)
+    energy = None
 
-    d_sheet, d_min, d_max_base = estimate_sheet_spacing(ct_cyl, surf_cyl)
-    if args.d_min is not None:
-        d_min = args.d_min
-    if args.d_max is not None:
-        d_max_base = args.d_max
+    if int(getattr(args, "tile_z", 0)) > 0:
+        # Estimate spacing on a small center slab so full Z stack stays streaming
+        z_mid = 0.5 * (args.z0 + args.z1)
+        z_p0 = max(args.z0, int(round(z_mid)) - 16)
+        z_p1 = min(args.z1, z_p0 + 32)
+        p_frame = CylindricalFrame(umb.center_xy, np.arange(z_p0, z_p1, dtype=np.float64), theta_coords, r_coords)
+        pbz0, pbz1, pby0, pby1, pbx0, pbx1 = p_frame.bounding_box_zyx(pad=4)
+        p_ct = p_frame.resample_volume(ct_vol.read_box(pbz0, pbz1, pby0, pby1, pbx0, pbx1), (pbz0, pby0, pbx0), order=1)
+        p_sf = (
+            p_frame.resample_volume(surf_vol.read_box(pbz0, pbz1, pby0, pby1, pbx0, pbx1), (pbz0, pby0, pbx0), order=1)
+            if surf_vol is not None
+            else None
+        )
+        d_sheet, d_min, d_max_base = estimate_sheet_spacing(p_ct, p_sf)
+        if args.d_min is not None:
+            d_min = args.d_min
+        if args.d_max is not None:
+            d_max_base = args.d_max
+        seed_r = None
+        d_max_use = d_max_base
+        if args.adaptive_void_dmax:
+            p_e = build_sheet_energy(p_ct, p_sf, w_surf=args.w_surf, w_ct=args.w_ct, align_ct_lag=align_lag)
+            s_1d = auto_seed_sheets(p_e, K=args.num_sheets, d_min=d_min, d_max=None, seed_t=0)[:, :1]
+            seed_r = np.repeat(s_1d, frame.shape[0], axis=1)
+            d_max_use = infer_pair_d_max(seed_r, base_d_max=d_max_base)
+        del p_ct, p_sf
 
-    energy = build_sheet_energy(ct_cyl, surf_cyl, w_surf=args.w_surf, w_ct=args.w_ct)
-    trend_zt = estimate_macro_trend(ct_cyl) if args.trend_anchor_weight > 0.0 else None
-    seed_r = None
-    d_max_use = d_max_base
-    if args.adaptive_void_dmax:
-        seed_r = auto_seed_sheets(energy, K=args.num_sheets, d_min=d_min, d_max=None, seed_t=0)
-        d_max_use = infer_pair_d_max(seed_r, base_d_max=d_max_base)
+        r_sol, streaming_stats = solve_tiled_z_3d(
+            ct_vol,
+            surf_vol,
+            frame,
+            K=args.num_sheets,
+            d_min=d_min,
+            d_max=d_max_use,
+            tile_z=args.tile_z,
+            overlap_z=args.overlap_z,
+            seed_r_kz=seed_r,
+            w_surf=args.w_surf,
+            w_ct=args.w_ct,
+            align_ct_lag=align_lag,
+            delta_theta=args.delta_theta,
+            lam_theta=args.lam_theta,
+            lam_z=args.lam_z,
+            lam_coh=args.lam_coh,
+            trend_anchor_weight=args.trend_anchor_weight,
+            backend=args.backend,
+        )
+    else:
+        bz0, bz1, by0, by1, bx0, bx1 = frame.bounding_box_zyx(pad=4)
+        ct_box = ct_vol.read_box(bz0, bz1, by0, by1, bx0, bx1)
+        ct_cyl = frame.resample_volume(ct_box, (bz0, by0, bx0), order=1)
+        if surf_vol is not None:
+            s_box = surf_vol.read_box(bz0, bz1, by0, by1, bx0, bx1)
+            surf_cyl = frame.resample_volume(s_box, (bz0, by0, bx0), order=1)
 
-    r_sol = solve_multilayer_3d(
-        energy,
-        K=args.num_sheets,
-        d_min=d_min,
-        d_max=d_max_use,
-        seed_r_kz=seed_r,
-        delta_theta=args.delta_theta,
-        lam_theta=args.lam_theta,
-        lam_z=args.lam_z,
-        lam_coh=args.lam_coh,
-        trend_zt=trend_zt,
-        trend_anchor_weight=args.trend_anchor_weight,
-        backend=args.backend,
-    )
+        d_sheet, d_min, d_max_base = estimate_sheet_spacing(ct_cyl, surf_cyl)
+        if args.d_min is not None:
+            d_min = args.d_min
+        if args.d_max is not None:
+            d_max_base = args.d_max
+
+        energy = build_sheet_energy(ct_cyl, surf_cyl, w_surf=args.w_surf, w_ct=args.w_ct, align_ct_lag=align_lag)
+        trend_zt = estimate_macro_trend(ct_cyl) if args.trend_anchor_weight > 0.0 else None
+        seed_r = None
+        d_max_use = d_max_base
+        if args.adaptive_void_dmax:
+            seed_r = auto_seed_sheets(energy, K=args.num_sheets, d_min=d_min, d_max=None, seed_t=0)
+            d_max_use = infer_pair_d_max(seed_r, base_d_max=d_max_base)
+
+        r_sol = solve_multilayer_3d(
+            energy,
+            K=args.num_sheets,
+            d_min=d_min,
+            d_max=d_max_use,
+            seed_r_kz=seed_r,
+            delta_theta=args.delta_theta,
+            lam_theta=args.lam_theta,
+            lam_z=args.lam_z,
+            lam_coh=args.lam_coh,
+            trend_zt=trend_zt,
+            trend_anchor_weight=args.trend_anchor_weight,
+            backend=args.backend,
+        )
+
+    valid_mask_kzt = None
+    if args.detect_tears and ct_cyl is not None:
+        valid_mask_kzt = compute_sheet_validity_mask(ct_cyl, r_sol, surf_cyl=surf_cyl, energy_ztr=energy)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     audits = []
     for k in range(args.num_sheets):
-        x, y, z, scale = frame.surface_to_tifxyz_grid(r_sol[k], grid_step_vx=args.grid_step)
-        p = write_tifxyz(out_dir / f"sheet_{k:02d}.tifxyz", x, y, z, scale=scale)
+        if valid_mask_kzt is not None:
+            x, y, z, vm, scale = frame.surface_to_tifxyz_grid_masked(r_sol[k], valid_mask_kzt[k], grid_step_vx=args.grid_step)
+            p = write_tifxyz(out_dir / f"sheet_{k:02d}.tifxyz", x, y, z, valid=vm, scale=scale)
+        else:
+            x, y, z, scale = frame.surface_to_tifxyz_grid(r_sol[k], grid_step_vx=args.grid_step)
+            p = write_tifxyz(out_dir / f"sheet_{k:02d}.tifxyz", x, y, z, scale=scale)
         audits.append(validate_tifxyz_vc_reader(p))
         if args.export_surface_volume:
             sv = render_surface_volume_cyl(ct_vol, frame, r_sol[k], num_slices=28, slice_step=1.0)
             write_surface_volume_ome_zarr(out_dir / f"sheet_{k:02d}_sv.zarr", sv)
 
-    mid = r_sol.shape[1] // 2
-    plot_polar_comparison(
-        ct_cyl[mid],
-        surf_cyl[mid] if surf_cyl is not None else None,
-        {f"sheetlock (K={args.num_sheets}, d_min={d_min}, d_max={d_max_use})": r_sol[:, mid, :]},
-        title=f"sheetlock solved wraps (z={z_coords[mid]:.0f})",
-        out_path=out_dir / "cross_section.png",
-    )
+    if ct_cyl is not None:
+        mid = r_sol.shape[1] // 2
+        plot_polar_comparison(
+            ct_cyl[mid],
+            surf_cyl[mid] if surf_cyl is not None else None,
+            {f"sheetlock (K={args.num_sheets}, d_min={d_min}, d_max={d_max_use})": r_sol[:, mid, :]},
+            title=f"sheetlock solved wraps (z={z_coords[mid]:.0f})",
+            out_path=out_dir / "cross_section.png",
+        )
     meta = {
         "num_sheets": args.num_sheets,
         "d_sheet_est": d_sheet,
         "d_min": d_min,
         "d_max": d_max_use.tolist() if isinstance(d_max_use, np.ndarray) else d_max_use,
+        "align_ct_lag": align_lag,
+        "detect_tears": bool(args.detect_tears),
         "min_gap_achieved": float(np.min(np.diff(r_sol, axis=0))) if args.num_sheets > 1 else None,
         "tifxyz_all_valid": all(a["valid"] for a in audits),
+        "streaming_stats": streaming_stats,
     }
     (out_dir / "summary.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(meta, indent=2))
@@ -132,7 +202,8 @@ def _cmd_repair(args: argparse.Namespace) -> None:
     if args.d_max is not None:
         d_max_base = args.d_max
 
-    energy = build_sheet_energy(ct_cyl, surf_cyl, w_surf=args.w_surf, w_ct=args.w_ct)
+    align_lag = not getattr(args, "no_align_ct_lag", False)
+    energy = build_sheet_energy(ct_cyl, surf_cyl, w_surf=args.w_surf, w_ct=args.w_ct, align_ct_lag=align_lag)
     seed_r = np.nanmedian(anchors, axis=2)
     # Fall back smoothly if a sheet misses seed column
     for k in range(seed_r.shape[0]):
@@ -156,11 +227,20 @@ def _cmd_repair(args: argparse.Namespace) -> None:
         trend_anchor_weight=args.trend_anchor_weight,
         backend=args.backend,
     )
+    valid_mask_kzt = (
+        compute_sheet_validity_mask(ct_cyl, r_rep, surf_cyl=surf_cyl, energy_ztr=energy)
+        if args.detect_tears
+        else None
+    )
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     for k in range(len(meshes)):
-        x, y, z, scale = frame.surface_to_tifxyz_grid(r_rep[k], grid_step_vx=args.grid_step)
-        write_tifxyz(out_dir / f"repaired_{k:02d}.tifxyz", x, y, z, scale=scale)
+        if valid_mask_kzt is not None:
+            x, y, z, vm, scale = frame.surface_to_tifxyz_grid_masked(r_rep[k], valid_mask_kzt[k], grid_step_vx=args.grid_step)
+            write_tifxyz(out_dir / f"repaired_{k:02d}.tifxyz", x, y, z, valid=vm, scale=scale)
+        else:
+            x, y, z, scale = frame.surface_to_tifxyz_grid(r_rep[k], grid_step_vx=args.grid_step)
+            write_tifxyz(out_dir / f"repaired_{k:02d}.tifxyz", x, y, z, scale=scale)
         if args.export_surface_volume:
             sv = render_surface_volume_cyl(ct_vol, frame, r_rep[k], num_slices=28, slice_step=1.0)
             write_surface_volume_ome_zarr(out_dir / f"repaired_{k:02d}_sv.zarr", sv)
@@ -198,6 +278,10 @@ def main(argv=None) -> None:
     p_solve.add_argument("--adaptive-void-dmax", action="store_true", help="Automatically widen per-pair d_max across wide seed voids.")
     p_solve.add_argument("--trend-anchor-weight", type=float, default=0.0, help="Blind CT-only TLS-trend adherence prior weight.")
     p_solve.add_argument("--backend", default="auto", choices=["auto", "maxflow", "scipy"])
+    p_solve.add_argument("--tile-z", type=int, default=0, help="Enable constant-memory axial streaming solver with given tile size (e.g. 128).")
+    p_solve.add_argument("--overlap-z", type=int, default=16, help="Axial overlap slices between streaming tiles.")
+    p_solve.add_argument("--no-align-ct-lag", action="store_true", help="Disable blind CT-to-surface sub-voxel radial phase alignment.")
+    p_solve.add_argument("--detect-tears", action="store_true", help="Write physical air-tear/void validity mask into tifxyz mask.tif.")
     p_solve.add_argument("--export-surface-volume", action="store_true", help="Also write 28-layer OME-Zarr surface volumes.")
     p_solve.add_argument("--w-surf", type=float, default=1.0)
     p_solve.add_argument("--w-ct", type=float, default=0.35)
@@ -229,6 +313,8 @@ def main(argv=None) -> None:
     p_rep.add_argument("--adaptive-void-dmax", action="store_true")
     p_rep.add_argument("--trend-anchor-weight", type=float, default=0.0)
     p_rep.add_argument("--backend", default="auto", choices=["auto", "maxflow", "scipy"])
+    p_rep.add_argument("--no-align-ct-lag", action="store_true")
+    p_rep.add_argument("--detect-tears", action="store_true")
     p_rep.add_argument("--export-surface-volume", action="store_true")
     p_rep.add_argument("--w-surf", type=float, default=1.0)
     p_rep.add_argument("--w-ct", type=float, default=0.35)

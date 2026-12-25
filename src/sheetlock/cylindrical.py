@@ -172,6 +172,74 @@ class CylindricalFrame:
         # File order in meta.json is [scale_x (cols), scale_y (rows)] per vc_reader tifxyz.cpp
         return xx.astype(np.float32), yy.astype(np.float32), zz.astype(np.float32), (1.0 / step_col, 1.0 / step_row)
 
+    def surface_to_tifxyz_grid_masked(
+        self,
+        r_idx_zt: np.ndarray,
+        valid_zt: np.ndarray,
+        grid_step_vx: float = 20.0,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, Tuple[float, float]]:
+        """Resample a solved (Nz, Nt) surface and boolean validity mask onto a tifxyz grid.
+
+        Measures median row/col spacing exclusively over valid adjacent pairs so
+        vc_reader `checkScale()` remains accurate even across large physical tears.
+        Returns `(x, y, z, valid_grid, scale_xy)`.
+        """
+        r_world = self.r_index_to_world(r_idx_zt)
+        v_in = np.asarray(valid_zt, dtype=np.float32)
+        if v_in.shape != r_world.shape:
+            raise ValueError(f"valid_zt shape {v_in.shape} != surface shape {r_world.shape}")
+        mean_r = float(np.nanmedian(r_world))
+        arc_len = mean_r * abs(self.theta_coords[-1] - self.theta_coords[0])
+        z_len = abs(self.z_coords[-1] - self.z_coords[0])
+
+        nu = max(2, int(round(arc_len / grid_step_vx)) + 1)
+        nv = max(2, int(round(z_len / grid_step_vx)) + 1)
+
+        t_grid = np.linspace(self.theta_coords[0], self.theta_coords[-1], nu)
+        z_grid = np.linspace(self.z_coords[0], self.z_coords[-1], nv)
+        z_i = (z_grid - self.z_coords[0]) / max(self.dz, 1e-12)
+        t_i = (t_grid - self.theta_coords[0]) / max(self.dtheta, 1e-12)
+
+        ZI, TI = np.meshgrid(z_i, t_i, indexing="ij")
+        coords = np.stack([ZI, TI], axis=0)
+        r_sub = map_coordinates(r_world, coords, order=1, mode="nearest")
+        valid_grid = map_coordinates(v_in, coords, order=1, mode="nearest") >= 0.5
+        ZG, TG = np.meshgrid(z_grid, t_grid, indexing="ij")
+        zz, yy, xx = self.to_zyx(ZG, TG, r_sub)
+
+        pts = np.stack([xx, yy, zz], axis=-1)
+        step_row = float(grid_step_vx)
+        if pts.shape[0] > 1:
+            vr = valid_grid[:-1, :] & valid_grid[1:, :]
+            if np.any(vr):
+                cand = float(np.median(np.linalg.norm(np.diff(pts, axis=0), axis=-1)[vr]))
+                if np.isfinite(cand) and cand > 1e-6:
+                    step_row = cand
+            else:
+                cand = float(np.median(np.linalg.norm(np.diff(pts, axis=0), axis=-1)))
+                if np.isfinite(cand) and cand > 1e-6:
+                    step_row = cand
+
+        step_col = float(grid_step_vx)
+        if pts.shape[1] > 1:
+            vc = valid_grid[:, :-1] & valid_grid[:, 1:]
+            if np.any(vc):
+                cand = float(np.median(np.linalg.norm(np.diff(pts, axis=1), axis=-1)[vc]))
+                if np.isfinite(cand) and cand > 1e-6:
+                    step_col = cand
+            else:
+                cand = float(np.median(np.linalg.norm(np.diff(pts, axis=1), axis=-1)))
+                if np.isfinite(cand) and cand > 1e-6:
+                    step_col = cand
+
+        return (
+            xx.astype(np.float32),
+            yy.astype(np.float32),
+            zz.astype(np.float32),
+            valid_grid,
+            (1.0 / step_col, 1.0 / step_row),
+        )
+
     def project_tifxyz_to_r_index(
         self,
         mesh: TifxyzMesh,

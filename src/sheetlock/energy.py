@@ -78,6 +78,84 @@ def compute_ct_sheetness(
     return resp.astype(np.float32)
 
 
+def estimate_ct_surface_lag(
+    ct_resp: np.ndarray,
+    surf_norm: np.ndarray,
+    max_lag: int = 4,
+    min_surf_thresh: float = 0.25,
+) -> float:
+    """Blindly estimate sub-voxel radial lag between CT ridge response and surface prediction.
+
+    Convention: returns `shift_r` maximizing Pearson correlation between
+    `ct_resp[cols, r + shift_r]` and `surf_norm[cols, r]` on intact columns where
+    `surf_norm.max(axis=2) >= min_surf_thresh` (zero GT used).
+    If `ct_resp` peaks at `r0 + 1.25` while `surf_norm` peaks at `r0`,
+    this returns `+1.25`, so `align_ct_to_surface(ct_resp, shift_r)` shifts CT onto `r0`.
+    """
+    ct = np.asarray(ct_resp, dtype=np.float32)
+    sf = np.asarray(surf_norm, dtype=np.float32)
+    if ct.shape != sf.shape or ct.ndim != 3:
+        raise ValueError(f"Expected matching 3D arrays, got {ct.shape} vs {sf.shape}")
+    max_lag_i = int(max(0, max_lag))
+    Nr = ct.shape[2]
+    if max_lag_i == 0 or Nr <= 2 * max_lag_i + 4:
+        return 0.0
+
+    col_mask = sf.max(axis=2) >= float(min_surf_thresh)
+    if int(np.count_nonzero(col_mask)) < 32:
+        return 0.0
+
+    ct_cols = ct[col_mask].astype(np.float64, copy=False)  # (N, Nr)
+    sf_cols = sf[col_mask].astype(np.float64, copy=False)
+
+    r0 = max_lag_i
+    r1 = Nr - max_lag_i
+    s_ref = sf_cols[:, r0:r1].ravel()
+    s_c = s_ref - float(s_ref.mean())
+    s_norm = float(np.linalg.norm(s_c))
+    if s_norm < 1e-12:
+        return 0.0
+
+    lags = list(range(-max_lag_i, max_lag_i + 1))
+    corrs = np.empty(len(lags), dtype=np.float64)
+    for idx, d in enumerate(lags):
+        c_view = ct_cols[:, r0 + d : r1 + d].ravel()
+        c_c = c_view - float(c_view.mean())
+        c_norm = float(np.linalg.norm(c_c))
+        corrs[idx] = float(np.dot(s_c, c_c) / (s_norm * c_norm)) if c_norm >= 1e-12 else 0.0
+
+    best_i = int(np.argmax(corrs))
+    zero_i = max_lag_i
+    if corrs[best_i] < 0.05 or (corrs[best_i] - corrs[zero_i]) < 1e-4:
+        return 0.0
+
+    delta = 0.0
+    if 0 < best_i < len(lags) - 1:
+        c_l, c_0, c_r = float(corrs[best_i - 1]), float(corrs[best_i]), float(corrs[best_i + 1])
+        denom = c_l - 2.0 * c_0 + c_r
+        if denom < -1e-9:
+            delta = float(np.clip(0.5 * (c_l - c_r) / denom, -0.5, 0.5))
+
+    return float(np.clip(lags[best_i] + delta, -float(max_lag_i), float(max_lag_i)))
+
+
+def align_ct_to_surface(
+    ct_resp: np.ndarray,
+    shift_r: float,
+) -> np.ndarray:
+    """Linearly shift radial ridge volume along axis 2 by `shift_r`: out[..., r] = ct[..., r + shift_r]."""
+    arr = np.asarray(ct_resp, dtype=np.float32)
+    if abs(float(shift_r)) < 1e-3:
+        return arr
+    Nr = arr.shape[2]
+    r_sample = np.clip(np.arange(Nr, dtype=np.float64) + float(shift_r), 0.0, float(Nr - 1))
+    r_lo = np.floor(r_sample).astype(np.int32)
+    r_hi = np.minimum(r_lo + 1, Nr - 1)
+    frac = (r_sample - r_lo).astype(np.float32)[None, None, :]
+    out = (1.0 - frac) * arr[:, :, r_lo] + frac * arr[:, :, r_hi]
+    return out.astype(np.float32, copy=False)
+
+
 def build_sheet_energy(
     ct_cyl: np.ndarray,
     surf_cyl: Optional[np.ndarray] = None,
@@ -87,12 +165,16 @@ def build_sheet_energy(
     sigma_t: float = 1.2,
     sigma_r: float = 1.1,
     surf_smooth_sigma: Tuple[float, float, float] = (0.5, 0.6, 0.8),
+    align_ct_lag: bool = True,
+    max_ct_lag: int = 4,
 ) -> np.ndarray:
     """Build fused sheet-likeness score E(z, theta, r) in [0, 1] (higher = on sheet).
 
     Where `surf_cyl` (e.g. published m7 prediction) is present, it dominates.
     Where `surf_cyl` drops out (holes), the CT radial ridge sheetness keeps
-    surfaces locked to the physical papyrus lamina.
+    surfaces locked to the physical papyrus lamina. When `align_ct_lag=True`,
+    blindly aligns CT ridge response to the `surf_cyl` radial phase plane on
+    intact columns (zero GT) to remove sub-voxel CT-to-model radial lag.
     """
     ct_resp = compute_ct_sheetness(ct_cyl, sigma_z=sigma_z, sigma_t=sigma_t, sigma_r=sigma_r)
     if surf_cyl is None:
@@ -108,6 +190,10 @@ def build_sheet_energy(
 
     denom = max(float(w_surf), 1e-8)
     s_norm = np.clip(float(w_surf) * s / denom, 0.0, 1.0)
+    if align_ct_lag and float(w_ct) > 0.0:
+        lag_r = estimate_ct_surface_lag(ct_resp, s_norm, max_lag=max_ct_lag)
+        ct_resp = align_ct_to_surface(ct_resp, lag_r)
+
     # Confidence-gated fusion: where m7 is strong (s ~ 1), preserve its sharp peak;
     # where m7 drops out (holes, s ~ 0), smoothly fill with CT radial ridge sheetness.
     energy = np.maximum(s_norm, float(w_ct) * ct_resp)

@@ -657,6 +657,8 @@ def refine_subvoxel_coupled(
     seed_t: int = 0,
     seed_weight: float = 1.5,
     extra_seeds: Optional[Dict[int, np.ndarray]] = None,
+    z_pin_slices: Optional[Dict[int, np.ndarray]] = None,
+    z_pin_weight: float = 0.0,
     couple_inter_sheet: bool = True,
 ) -> np.ndarray:
     """Continuous sub-voxel refinement of coupled sheets `(K, Nz, Nt)`.
@@ -733,6 +735,11 @@ def refine_subvoxel_coupled(
             for t_col, sr_extra in extra_seeds.items():
                 if 0 <= int(t_col) < Nt:
                     g[:, :, int(t_col)] += seed_weight * (y[:, :, int(t_col)] - sr_extra)
+        if z_pin_slices and z_pin_weight > 0:
+            for z_idx, z_arr in z_pin_slices.items():
+                zi = int(z_idx)
+                if 0 <= zi < Nz:
+                    g[:, zi, :] += z_pin_weight * (y[:, zi, :] - z_arr)
 
         # Lipschitz-safe step + ±1.5 vx sub-voxel trust region around Stage 1b topology
         step = np.clip(lr_eff * g, -0.5, 0.5)
@@ -796,6 +803,8 @@ def solve_multilayer_3d(
     trend_zt: Optional[np.ndarray] = None,
     trend_anchor_weight: float = 0.0,
     detrend_pad: int = 12,
+    z_pin_slices: Optional[Dict[int, np.ndarray]] = None,
+    z_pin_weight: float = 12.0,
     max_coarse_nodes: int = 160_000,
     backend: str = "auto",
 ) -> np.ndarray:
@@ -836,6 +845,17 @@ def solve_multilayer_3d(
                 raise ValueError(f"extra_seeds[{tc}] shape {a.shape} != {(K, Nz)}")
             extra_raw[tc] = a
 
+    z_pin_raw: Dict[int, np.ndarray] = {}
+    if z_pin_slices:
+        for z_i, arr in z_pin_slices.items():
+            zi = int(z_i)
+            if not (0 <= zi < Nz):
+                raise ValueError(f"z_pin_slices index {zi} out of range [0, {Nz})")
+            a = np.asarray(arr, dtype=np.float64)
+            if a.shape != (K, Nt):
+                raise ValueError(f"z_pin_slices[{zi}] shape {a.shape} != {(K, Nt)}")
+            z_pin_raw[zi] = a
+
     # Optional detrending by macroscopic CT structure-tensor scroll curvature
     shift_zt: Optional[np.ndarray] = None
     u_min = 0
@@ -853,6 +873,12 @@ def solve_multilayer_3d(
             u_vals_min = min(u_vals_min, float(eu.min()))
             u_vals_max = max(u_vals_max, float(eu.max()))
             extra_u[tc] = eu
+        z_pin_u: Dict[int, np.ndarray] = {}
+        for zi, arr in z_pin_raw.items():
+            zu = arr - shift_zt[None, zi, :]
+            u_vals_min = min(u_vals_min, float(zu.min()))
+            u_vals_max = max(u_vals_max, float(zu.max()))
+            z_pin_u[zi] = zu
         u_lo = max(-int(shift_zt.max()), int(np.floor(u_vals_min)) - int(detrend_pad))
         u_hi = min(Nr_raw - 1 - int(shift_zt.min()), int(np.ceil(u_vals_max)) + int(detrend_pad))
         if u_hi <= u_lo + max(2, int(np.sum(d_min_arr))):
@@ -861,6 +887,7 @@ def solve_multilayer_3d(
         energy, u_min = detrend_volume(energy_raw, shift_zt, u_min=u_lo, u_max=u_hi, fill_value=-1.0)
         seed_r = seed_u - float(u_min)
         extra_work: Dict[int, np.ndarray] = {tc: eu - float(u_min) for tc, eu in extra_u.items()}
+        z_pin_work: Dict[int, np.ndarray] = {zi: zu - float(u_min) for zi, zu in z_pin_u.items()}
         if soft_anchors_kzt is not None:
             soft_anchors_work = soft_anchors_kzt - shift_zt[None, :, :] - float(u_min)
         elif trend_anchor_weight > 0.0:
@@ -885,6 +912,7 @@ def solve_multilayer_3d(
         energy = energy_raw
         seed_r = seed_r_raw
         extra_work = extra_raw
+        z_pin_work = z_pin_raw
         soft_anchors_work = soft_anchors_kzt
 
     _, _, Nr = energy.shape
@@ -958,6 +986,13 @@ def solve_multilayer_3d(
                     if np.isfinite(av):
                         av_c = (av - r_offset_c) / float(cr)
                         cost_kstr_c[k, j, i, :] += (float(soft_anchor_weight) * float(cr)) * np.abs(rs_c[0] - av_c)
+
+    if z_pin_work and float(z_pin_weight) > 0.0:
+        for zi, z_arr in z_pin_work.items():
+            j_c = int(np.argmin(np.abs(z_idx_c - zi)))
+            for i, t_real in enumerate(t_idx_c):
+                sr_c = (z_arr[:, t_real, None] - r_offset_c) / float(cr)
+                cost_kstr_c[:, j_c, i, :] += (float(z_pin_weight) * float(cr)) * np.abs(rs_c - sr_c)
 
     # Scale smoothness weights for both (ct, cz) stride and radial block factor cr
     lam_t_c = (float(lam_theta) / float(ct)) * float(cr)
@@ -1066,6 +1101,14 @@ def solve_multilayer_3d(
                             r_idx[k, j, fin, :].astype(np.float64) - av[fin, None]
                         )
 
+        if z_pin_work and float(z_pin_weight) > 0.0:
+            for zi, z_arr in z_pin_work.items():
+                if zs <= zi < ze:
+                    j_loc = zi - zs
+                    sub_cost[:, j_loc, :, :] += float(z_pin_weight) * np.abs(
+                        r_idx[:, j_loc, :, :].astype(np.float64) - z_arr[:, :, None]
+                    )
+
         if couple_inter_sheet and K > 1:
             sol_slab = _solve_mincut_graph(
                 sub_cost,
@@ -1108,6 +1151,8 @@ def solve_multilayer_3d(
         seed_t=seed_t,
         seed_weight=min(seed_weight, 2.0),
         extra_seeds=extra_work if extra_work else None,
+        z_pin_slices=z_pin_work if z_pin_work else None,
+        z_pin_weight=min(float(z_pin_weight), 4.0) if z_pin_work else 0.0,
         couple_inter_sheet=couple_inter_sheet,
     )
 
@@ -1131,3 +1176,358 @@ def solve_multilayer_3d(
             min_gap = float(np.min(gaps - d_min_arr[:, None, None]))
             raise AssertionError(f"Separation invariant violated: worst margin={min_gap:.4f} vx")
     return r_final
+
+
+# ---------------------------------------------------------------------------
+# Tear / void validity mask & constant-memory axial-tiled streaming solver
+# ---------------------------------------------------------------------------
+
+def _get_current_ws_mb() -> float:
+    """Return current process working set (MiB) on Windows (or ru_maxrss on POSIX)."""
+    try:
+        import ctypes
+        import ctypes.wintypes
+
+        class _PMC(ctypes.Structure):
+            _fields_ = [
+                ("cb", ctypes.wintypes.DWORD),
+                ("PageFaultCount", ctypes.wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
+        handle = k32.GetCurrentProcess()
+        pmc = _PMC()
+        pmc.cb = ctypes.sizeof(pmc)
+        psapi = ctypes.windll.psapi
+        psapi.GetProcessMemoryInfo.argtypes = [
+            ctypes.wintypes.HANDLE,
+            ctypes.POINTER(_PMC),
+            ctypes.wintypes.DWORD,
+        ]
+        psapi.GetProcessMemoryInfo.restype = ctypes.wintypes.BOOL
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
+            return float(pmc.WorkingSetSize) / (1024.0 * 1024.0)
+    except Exception:
+        pass
+    try:
+        import resource
+
+        return float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) / 1024.0
+    except Exception:
+        return 0.0
+
+
+def compute_sheet_validity_mask(
+    ct_cyl: np.ndarray,
+    r_sol_kzt: np.ndarray,
+    surf_cyl: Optional[np.ndarray] = None,
+    energy_ztr: Optional[np.ndarray] = None,
+    band_half_width: int = 2,
+    air_ct_threshold: Optional[float] = None,
+    min_energy: float = 0.08,
+    min_tear_area_px: int = 48,
+    morph_close_radius: int = 2,
+) -> np.ndarray:
+    """Detect sustained empty air/tear gaps along solved sheets (K, Nz, Nt).
+
+    Returns boolean mask of shape `(K, Nz, Nt)` where `True` = valid papyrus and
+    `False` = physical air tear or sheet termination suitable for `tifxyz` `mask.tif`.
+    Tiny isolated pores smaller than `min_tear_area_px` are preserved as valid.
+    """
+    from scipy.ndimage import binary_closing, label
+
+    ct = np.asarray(ct_cyl, dtype=np.float32)
+    r_sol = np.asarray(r_sol_kzt, dtype=np.float64)
+    if r_sol.ndim != 3:
+        raise ValueError(f"Expected r_sol_kzt shape (K, Nz, Nt), got {r_sol.shape}")
+    K, Nz, Nt = r_sol.shape
+    _, _, Nr = ct.shape
+    hw = int(max(0, band_half_width))
+
+    if energy_ztr is not None:
+        e_vol = np.asarray(energy_ztr, dtype=np.float32)
+    elif surf_cyl is not None:
+        sv = np.asarray(surf_cyl, dtype=np.float32)
+        e_vol = np.clip(sv / 255.0, 0.0, 1.0) if float(sv.max()) > 1.5 else np.clip(sv, 0.0, 1.0)
+    else:
+        e_vol = None
+
+    if air_ct_threshold is None:
+        p01, p50 = (float(v) for v in np.percentile(ct, [1.0, 50.0]))
+        if p50 > 1e-6 and p01 < 0.25 * p50:
+            ct_thresh = p01 + 0.12 * (p50 - p01)
+        else:
+            # High-contrast papyrus-only crop with no air background
+            ct_thresh = p01 - 1.0
+    else:
+        ct_thresh = float(air_ct_threshold)
+
+    z_idx = np.arange(Nz, dtype=np.int32)[:, None]
+    t_idx = np.arange(Nt, dtype=np.int32)[None, :]
+    offsets = np.arange(-hw, hw + 1, dtype=np.int32)
+    struct = None
+    if morph_close_radius > 0:
+        r_m = int(morph_close_radius)
+        yy, xx = np.ogrid[-r_m : r_m + 1, -r_m : r_m + 1]
+        struct = (xx * xx + yy * yy) <= (r_m * r_m)
+
+    valid_out = np.ones((K, Nz, Nt), dtype=bool)
+    for k in range(K):
+        r_c = np.rint(r_sol[k]).astype(np.int32)
+        local_ct = np.full((Nz, Nt), -np.inf, dtype=np.float32)
+        local_e = np.zeros((Nz, Nt), dtype=np.float32) if e_vol is not None else None
+        for off in offsets:
+            rr = np.clip(r_c + int(off), 0, Nr - 1)
+            local_ct = np.maximum(local_ct, ct[z_idx, t_idx, rr])
+            if e_vol is not None:
+                local_e = np.maximum(local_e, e_vol[z_idx, t_idx, rr])
+
+        tear = local_ct <= ct_thresh
+        if local_e is not None:
+            tear &= local_e < float(min_energy)
+
+        if not np.any(tear):
+            continue
+        if struct is not None:
+            tear = binary_closing(tear, structure=struct)
+
+        if int(min_tear_area_px) > 1:
+            labeled, n_cc = label(tear)
+            if n_cc > 0:
+                sizes = np.bincount(labeled.ravel())
+                keep_cc = sizes >= int(min_tear_area_px)
+                keep_cc[0] = False
+                tear = keep_cc[labeled]
+
+        # Guard: avoid wiping out >95% of a sheet unless the whole sheet is empty air
+        if np.any(tear):
+            frac_tear = float(np.mean(tear))
+            all_air = float(np.max(local_ct)) <= ct_thresh and (local_e is None or float(np.max(local_e)) < float(min_energy))
+            if frac_tear <= 0.95 or all_air:
+                valid_out[k] = ~tear
+
+    return valid_out
+
+
+def solve_tiled_z_3d(
+    ct_source,
+    surf_source,
+    frame,
+    K: int,
+    d_min: int | Sequence[int] | np.ndarray,
+    d_max: Optional[int | Sequence[int] | np.ndarray] = None,
+    *,
+    tile_z: int = 128,
+    overlap_z: int = 16,
+    seed_r_kz: Optional[np.ndarray] = None,
+    seed_t: int = 0,
+    extra_seeds: Optional[Dict[int, np.ndarray]] = None,
+    w_surf: float = 1.0,
+    w_ct: float = 0.35,
+    align_ct_lag: bool = True,
+    delta_theta: int = 1,
+    delta_z: int = 1,
+    lam_theta: float = 0.18,
+    lam_z: float = 0.25,
+    lam_coh: float = 0.35,
+    refine_iters: int = 80,
+    trend_anchor_weight: float = 0.0,
+    z_pin_weight: float = 15.0,
+    backend: str = "auto",
+    collect_gc: bool = True,
+    resample_pad: int = 8,
+) -> Tuple[np.ndarray, dict]:
+    """Constant-memory axial-tiled streaming solver over arbitrarily tall Z stacks.
+
+    Streams one overlapping `(tile_z, Nt, Nr)` chunk at a time from `ct_source` /
+    `surf_source` (which may be `S3ZarrVolume` objects, 3D `(Nz, Nt, Nr)` ndarrays,
+    or a callable `ct_source(sub_frame) -> (ct_cyl, surf_cyl)`), pins each tile's
+    starting overlap slice to the previously solved tile, cross-fades across the
+    overlap window, and projects onto hard non-crossing bounds across seams.
+
+    Returns `(r_full_kzt, stats_dict)`.
+    """
+    import gc
+    import time
+
+    from sheetlock.cylindrical import CylindricalFrame
+    from sheetlock.energy import build_sheet_energy, estimate_macro_trend
+
+    t_start = time.perf_counter()
+    Nz, Nt, Nr = frame.shape
+    d_min_arr, d_max_arr = _normalize_pair_bounds_int(K, d_min, d_max)
+    tile_z_i = max(2, int(tile_z))
+    ov_i = max(2, min(int(overlap_z), tile_z_i // 2))
+
+    # Build tile ranges [zs, ze)
+    tiles: list[Tuple[int, int]] = []
+    if Nz <= tile_z_i:
+        tiles.append((0, Nz))
+    else:
+        stride = max(1, tile_z_i - ov_i)
+        zs = 0
+        while True:
+            ze = zs + tile_z_i
+            if ze >= Nz:
+                zs = max(0, Nz - tile_z_i)
+                if not tiles or tiles[-1] != (zs, Nz):
+                    tiles.append((zs, Nz))
+                break
+            tiles.append((zs, ze))
+            zs += stride
+
+    ct_is_arr = isinstance(ct_source, np.ndarray)
+    surf_is_arr = isinstance(surf_source, np.ndarray)
+
+    def _load_tile(sub_frame: CylindricalFrame, zs: int, ze: int):
+        if callable(ct_source):
+            return ct_source(sub_frame)
+        if ct_is_arr:
+            c_t = ct_source[zs:ze]
+            s_t = surf_source[zs:ze] if surf_is_arr else None
+            return c_t, s_t
+        bz0, bz1, by0, by1, bx0, bx1 = sub_frame.bounding_box_zyx(pad=int(resample_pad))
+        ct_box = ct_source.read_box(bz0, bz1, by0, by1, bx0, bx1)
+        c_t = sub_frame.resample_volume(ct_box, (bz0, by0, bx0), order=1)
+        del ct_box
+        s_t = None
+        if surf_source is not None:
+            s_box = surf_source.read_box(bz0, bz1, by0, by1, bx0, bx1)
+            s_t = sub_frame.resample_volume(s_box, (bz0, by0, bx0), order=1)
+            del s_box
+        return c_t, s_t
+
+    r_full = np.empty((K, Nz, Nt), dtype=np.float64)
+    seam_max_list: list[float] = []
+    seam_med_list: list[float] = []
+    tile_ws_list: list[float] = []
+    tile_io_s = 0.0
+    tile_solve_s = 0.0
+    tile_lags: list[float] = []
+    prev_ze = 0
+
+    for t_idx, (zs, ze) in enumerate(tiles):
+        sub_frame = CylindricalFrame(
+            frame.center_xy_fn,
+            frame.z_coords[zs:ze],
+            frame.theta_coords,
+            frame.r_coords,
+        )
+        t_io0 = time.perf_counter()
+        ct_cyl, surf_cyl = _load_tile(sub_frame, zs, ze)
+        tile_io_s += time.perf_counter() - t_io0
+
+        t_sv0 = time.perf_counter()
+        energy = build_sheet_energy(
+            ct_cyl,
+            surf_cyl,
+            w_surf=w_surf,
+            w_ct=w_ct,
+            align_ct_lag=align_ct_lag,
+        )
+        if surf_cyl is not None and align_ct_lag and float(w_ct) > 0.0:
+            from scipy.ndimage import gaussian_filter as _gf
+            from sheetlock.energy import compute_ct_sheetness, estimate_ct_surface_lag
+
+            sn = surf_cyl.astype(np.float32, copy=False)
+            if float(sn.max()) > 1.5:
+                sn = sn / 255.0
+            sn = _gf(np.clip(sn, 0.0, 1.0), sigma=(0.5, 0.6, 0.8), mode="nearest")
+            tile_lags.append(
+                round(estimate_ct_surface_lag(compute_ct_sheetness(ct_cyl), np.clip(sn, 0.0, 1.0)), 3)
+            )
+        trend_zt = estimate_macro_trend(ct_cyl) if float(trend_anchor_weight) > 0.0 else None
+
+        s_tile = seed_r_kz[:, zs:ze] if seed_r_kz is not None else None
+        ex_tile = {tc: arr[:, zs:ze] for tc, arr in extra_seeds.items()} if extra_seeds else None
+
+        z_pins: Optional[Dict[int, np.ndarray]] = None
+        if t_idx > 0:
+            ov_actual = prev_ze - zs
+            z_pins = {0: r_full[:, zs, :].copy()}
+            if ov_actual >= 4:
+                mid_ov = ov_actual // 2
+                z_pins[mid_ov] = r_full[:, zs + mid_ov, :].copy()
+
+        r_tile = solve_multilayer_3d(
+            energy,
+            K=K,
+            d_min=d_min_arr,
+            d_max=d_max_arr,
+            seed_r_kz=s_tile,
+            seed_t=seed_t,
+            extra_seeds=ex_tile,
+            delta_theta=delta_theta,
+            delta_z=delta_z,
+            lam_theta=lam_theta,
+            lam_z=lam_z,
+            lam_coh=lam_coh,
+            refine_iters=refine_iters,
+            trend_zt=trend_zt,
+            trend_anchor_weight=trend_anchor_weight,
+            z_pin_slices=z_pins,
+            z_pin_weight=z_pin_weight,
+            backend=backend,
+        )
+        tile_solve_s += time.perf_counter() - t_sv0
+
+        if t_idx == 0:
+            r_full[:, zs:ze, :] = r_tile
+        else:
+            ov_actual = prev_ze - zs
+            if ov_actual > 0:
+                diff = np.abs(r_tile[:, :ov_actual, :] - r_full[:, zs:prev_ze, :])
+                seam_max_list.append(float(np.max(diff)))
+                seam_med_list.append(float(np.median(diff)))
+                alpha = np.linspace(0.0, 1.0, ov_actual, dtype=np.float64)[None, :, None]
+                blended = (1.0 - alpha) * r_full[:, zs:prev_ze, :] + alpha * r_tile[:, :ov_actual, :]
+                if K > 1:
+                    blended = project_separated_sheets(blended, d_min=d_min_arr)
+                r_full[:, zs:prev_ze, :] = blended
+            if ze > prev_ze:
+                r_full[:, prev_ze:ze, :] = r_tile[:, ov_actual:, :]
+
+        prev_ze = ze
+        ws_now = _get_current_ws_mb()
+        if ws_now > 0.0:
+            tile_ws_list.append(round(ws_now, 1))
+
+        del ct_cyl, surf_cyl, energy, trend_zt, r_tile
+        if collect_gc:
+            gc.collect()
+
+    if K > 1:
+        gaps = np.diff(r_full, axis=0)
+        viol = gaps < d_min_arr[:, None, None] - 1e-4
+        if np.any(viol):
+            min_gap = float(np.min(gaps - d_min_arr[:, None, None]))
+            raise AssertionError(f"Tiled separation invariant violated: worst margin={min_gap:.4f} vx")
+
+    wall_s = time.perf_counter() - t_start
+    stats = {
+        "num_tiles": len(tiles),
+        "tiles_z": [list(t) for t in tiles],
+        "tile_z": tile_z_i,
+        "overlap_z": ov_i,
+        "io_s": round(tile_io_s, 2),
+        "solve_s": round(tile_solve_s, 2),
+        "wall_s": round(wall_s, 2),
+        "slices_per_s": round(Nz / max(tile_solve_s, 1e-6), 1),
+        "wall_slices_per_s": round(Nz / max(wall_s, 1e-6), 1),
+        "max_seam_diff_vx": round(max(seam_max_list), 3) if seam_max_list else 0.0,
+        "median_seam_diff_vx": round(float(np.median(seam_med_list)), 3) if seam_med_list else 0.0,
+        "tile_ws_mb": tile_ws_list,
+        "min_tile_ws_mb": round(min(tile_ws_list), 1) if tile_ws_list else None,
+        "max_tile_ws_mb": round(max(tile_ws_list), 1) if tile_ws_list else None,
+        "tile_ct_lags_vx": tile_lags,
+    }
+    return r_full, stats
