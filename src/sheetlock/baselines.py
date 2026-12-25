@@ -63,6 +63,7 @@ def solve_independent_optimal(
     refine_iters: int = 80,
     extra_seeds: Optional[Dict[int, np.ndarray]] = None,
     trend_zt: Optional[np.ndarray] = None,
+    trend_anchor_weight: float = 0.0,
 ) -> np.ndarray:
     """Identical min-cut + sub-voxel solver run independently per sheet (K=1, no coupling)."""
     return solve_multilayer_3d(
@@ -86,4 +87,5 @@ def solve_independent_optimal(
         refine_iters=refine_iters,
         couple_inter_sheet=False,
         trend_zt=trend_zt,
+        trend_anchor_weight=trend_anchor_weight,
     )

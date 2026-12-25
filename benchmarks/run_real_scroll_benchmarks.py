@@ -25,6 +25,7 @@ from sheetlock.io_s3 import (
     DEFAULT_CACHE_DIR,
     S3ZarrVolume,
     download_tifxyz,
+    load_transformed_umbilicus,
     load_umbilicus,
     read_tifxyz,
     write_tifxyz,
@@ -52,6 +53,10 @@ PHERC0139_SEGS = [
     "PHerc0139/segments/20250108000004-w029_2025010827/mesh/20250108000004-on-20250728140407-9.362um.tifxyz",
     "PHerc0139/segments/20250108000005-w030_2025010818/mesh/20250108000005-on-20250728140407-9.362um.tifxyz",
 ]
+
+PHERC0139_UMB = "PHerc0139/representations/umbilicus/20260102150214-umbilicus-20260826112529.json"
+PHERC0139_TF = "PHerc0139/transforms/20260102150214-to-20250728140407-r2/fit/transform.json"
+TREND_ANCHOR_W = 0.02
 
 PHERC0211_CT = "PHerc0211/volumes/20250821151803-9.362um-1.2m-113keV-masked.zarr/0"
 PHERC0211_M7 = "PHerc0211/representations/predictions/surfaces/20250821151803-surface-20260413222639-surface-m7-L0-th0.2.zarr/0"
@@ -206,14 +211,16 @@ def run_pherc0139_region(
 
     t0 = time.perf_counter()
     sol_indep = solve_independent_optimal(
-        energy, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt,
+        energy, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
     t_indep = time.perf_counter() - t0
 
     t0 = time.perf_counter()
     sol_sl = solve_multilayer_3d(
         energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
-        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
     t_sl = time.perf_counter() - t0
 
@@ -292,15 +299,18 @@ def run_hole_bridging_stress_test(r1_art: dict) -> dict:
 
     g_hole = solve_greedy_ridge(e_m7_only, seed_r, seed_t=0, delta_theta=2)
     i_hole = solve_independent_optimal(
-        e_m7_only, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt,
+        e_m7_only, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
     sl_m7only = solve_multilayer_3d(
         e_m7_only, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
-        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, trend_zt=trend_zt,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
     sl_fused = solve_multilayer_3d(
         e_fused, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
-        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, trend_zt=trend_zt,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
 
     assert int(np.sum(np.diff(sl_fused, axis=0) < 0.5)) == 0
@@ -390,8 +400,8 @@ def run_pherc0211_first_letters() -> dict:
 
     # Run greedy, independent, and sheetlock from identical seeds
     sol_g = solve_greedy_ridge(energy, seeds, seed_t=0, delta_theta=2)
-    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt)
-    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt)
+    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W)
+    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W)
     assert int(np.sum(np.diff(sol_s, axis=0) < 0.5)) == 0
 
     def single_err(pred_k, gt_surf):
@@ -626,13 +636,15 @@ def run_pherc0139_two_sided_bridge(r1_art: dict) -> dict:
     t0 = time.perf_counter()
     ind_intact = solve_independent_optimal(
         e_intact, seed_l, seed_t=0, extra_seeds=extra,
-        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
     t_ind = time.perf_counter() - t0
     t0 = time.perf_counter()
     sl_intact = solve_multilayer_3d(
         e_intact, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_l, seed_t=0, extra_seeds=extra,
-        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
     t_sl = time.perf_counter() - t0
 
@@ -649,11 +661,13 @@ def run_pherc0139_two_sided_bridge(r1_art: dict) -> dict:
 
     ind_hole = solve_independent_optimal(
         e_hole, seed_l, seed_t=0, extra_seeds=extra,
-        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
     sl_hole = solve_multilayer_3d(
         e_hole, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_l, seed_t=0, extra_seeds=extra,
-        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, trend_zt=trend_zt,
+        delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45,
+        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
     )
 
     assert int(np.sum(np.diff(sl_intact, axis=0) < 0.5)) == 0
@@ -697,16 +711,17 @@ def main() -> None:
 
     print("Downloading/loading PHerc0139 w025..w030 ground-truth meshes...")
     meshes_139 = [read_tifxyz(download_tifxyz(s)) for s in PHERC0139_SEGS]
-    c139 = make_pherc0139_center_fn(meshes_139[0])
+    umb_139 = load_transformed_umbilicus(PHERC0139_UMB, PHERC0139_TF)
+    c139 = umb_139.center_xy
     ct_139 = S3ZarrVolume(PHERC0139_CT)
     m7_139 = S3ZarrVolume(PHERC0139_M7)
 
     r1_met, r1_art = run_pherc0139_region(
-        "PHerc0139_R1_compressed", z0=5200, z1=5248, theta0=1.05, theta1=1.85, r0=515.0, r1=695.0,
+        "PHerc0139_R1_compressed", z0=5200, z1=5248, theta0=1.14, theta1=1.86, r0=590.0, r1=770.0,
         meshes=meshes_139, center_fn=c139, ct_vol=ct_139, m7_vol=m7_139, export_tifxyz=True,
     )
     r2_met, r2_art = run_pherc0139_region(
-        "PHerc0139_R2_pinch", z0=2800, z1=2848, theta0=-2.85, theta1=-2.05, r0=490.0, r1=650.0,
+        "PHerc0139_R2_pinch", z0=2800, z1=2848, theta0=-2.95, theta1=-2.15, r0=420.0, r1=600.0,
         meshes=meshes_139, center_fn=c139, ct_vol=ct_139, m7_vol=m7_139, export_tifxyz=False,
     )
     make_fig1_pherc0139(r1_art, r1_met, r2_art, r2_met)
@@ -716,7 +731,7 @@ def main() -> None:
     s332_met = run_pherc0332_cross_scroll()
 
     results = {
-        "version": "0.2.0",
+        "version": "0.3.0",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "benchmarks": {
             "pherc0139_r1": r1_met,

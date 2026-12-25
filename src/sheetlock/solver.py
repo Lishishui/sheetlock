@@ -595,6 +595,7 @@ def solve_multilayer_3d(
     soft_anchor_weight: float = 0.0,
     couple_inter_sheet: bool = True,
     trend_zt: Optional[np.ndarray] = None,
+    trend_anchor_weight: float = 0.0,
     detrend_pad: int = 12,
     max_coarse_nodes: int = 160_000,
 ) -> np.ndarray:
@@ -659,6 +660,22 @@ def solve_multilayer_3d(
         extra_work: Dict[int, np.ndarray] = {tc: eu - float(u_min) for tc, eu in extra_u.items()}
         if soft_anchors_kzt is not None:
             soft_anchors_work = soft_anchors_kzt - shift_zt[None, :, :] - float(u_min)
+        elif trend_anchor_weight > 0.0:
+            # 100% blind CT-only TLS-trend adherence prior anchored solely at seed column(s)
+            seed_map = {int(seed_t): seed_r}
+            seed_map.update(extra_work)
+            seed_items = sorted(seed_map.items(), key=lambda kv: kv[0])
+            if len(seed_items) == 1:
+                soft_anchors_work = np.repeat(seed_items[0][1][:, :, None], Nt, axis=2)
+            else:
+                t_cols = np.array([tc for tc, _ in seed_items], dtype=np.float64)
+                u_vals = np.stack([arr for _, arr in seed_items], axis=2)  # (K, Nz, S)
+                t_grid = np.arange(Nt, dtype=np.float64)
+                soft_anchors_work = np.empty((K, Nz, Nt), dtype=np.float64)
+                for k_i in range(K):
+                    for z_i in range(Nz):
+                        soft_anchors_work[k_i, z_i] = np.interp(t_grid, t_cols, u_vals[k_i, z_i])
+            soft_anchor_weight = float(trend_anchor_weight)
         else:
             soft_anchors_work = None
     else:

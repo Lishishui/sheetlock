@@ -249,6 +249,47 @@ def load_umbilicus(
     return Umbilicus(zs=zs, xs=xs, ys=ys)
 
 
+def transform_umbilicus_points(
+    control_points,
+    transformation_matrix,
+) -> Umbilicus:
+    """Apply an official 3x4 affine transformation matrix to umbilicus control points."""
+    M = np.asarray(transformation_matrix, dtype=np.float64)
+    if M.shape != (3, 4):
+        raise ValueError(f"Expected 3x4 transformation_matrix, got {M.shape}")
+    pts = np.array(
+        [[float(p["x"]), float(p["y"]), float(p["z"]), 1.0] for p in control_points],
+        dtype=np.float64,
+    )
+    out = pts @ M.T  # (N, 3): x, y, z
+    order = np.argsort(out[:, 2])
+    out = out[order]
+    return Umbilicus(zs=out[:, 2], xs=out[:, 0], ys=out[:, 1])
+
+
+def load_transformed_umbilicus(
+    umbilicus_key_or_url: str | Path,
+    transform_key_or_url: str | Path,
+    cache_dir: Optional[Path] = None,
+) -> Umbilicus:
+    """Load an official S3 umbilicus JSON and map it through an official transform.json."""
+    cdir = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
+
+    def _read_json(src: str | Path) -> dict:
+        s = str(src)
+        p = Path(s)
+        if p.is_file():
+            return json.loads(p.read_text(encoding="utf-8"))
+        url = s if s.startswith(("http://", "https://")) else f"{DEFAULT_S3_BASE}/{s.lstrip('/')}"
+        raw = fetch_url_bytes(url, _key_to_cache_path(url, cdir))
+        assert raw is not None
+        return json.loads(raw.decode("utf-8"))
+
+    umb_doc = _read_json(umbilicus_key_or_url)
+    tf_doc = _read_json(transform_key_or_url)
+    return transform_umbilicus_points(umb_doc["control_points"], tf_doc["transformation_matrix"])
+
+
 @dataclass
 class TifxyzMesh:
     """Quad-mesh grid in VC3D tifxyz format."""
