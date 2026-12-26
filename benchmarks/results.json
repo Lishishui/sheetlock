@@ -1,6 +1,6 @@
 {
-  "version": "0.6.0",
-  "generated_at": "2026-12-25T16:14:34Z",
+  "version": "0.7.0",
+  "generated_at": "2026-12-26T01:52:11Z",
   "benchmarks": {
     "pherc0139_r1": {
       "region": "PHerc0139_R1_compressed",
@@ -23,9 +23,9 @@
       "ct_trend_end_drift_vx": -20.0,
       "gt_end_drift_vx": -18.94,
       "backend_timings": {
-        "auto_s": 4.02,
-        "scipy_s": 4.9,
-        "maxflow_s": 6.73
+        "auto_s": 2.0,
+        "scipy_s": 3.03,
+        "maxflow_s": 1.94
       },
       "methods": {
         "greedy_ridge": {
@@ -35,25 +35,25 @@
           "sheet_jump_rate_pct": 23.94,
           "crossings": 13344,
           "min_gap_vx": 0.0,
-          "runtime_s": 0.1
+          "runtime_s": 0.11
         },
         "independent_optimal": {
-          "mae_vx": 3.071,
-          "mae_um": 28.75,
-          "p95_vx": 9.236,
-          "sheet_jump_rate_pct": 19.37,
-          "crossings": 11263,
-          "min_gap_vx": -0.004,
-          "runtime_s": 1.34
+          "mae_vx": 2.78,
+          "mae_um": 26.02,
+          "p95_vx": 7.771,
+          "sheet_jump_rate_pct": 14.18,
+          "crossings": 9653,
+          "min_gap_vx": -0.388,
+          "runtime_s": 1.09
         },
         "sheetlock": {
-          "mae_vx": 2.974,
-          "mae_um": 27.84,
-          "p95_vx": 9.291,
-          "sheet_jump_rate_pct": 13.95,
+          "mae_vx": 2.119,
+          "mae_um": 19.84,
+          "p95_vx": 5.343,
+          "sheet_jump_rate_pct": 2.44,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "runtime_s": 4.02
+          "runtime_s": 2.0
         }
       },
       "exported_tifxyz_dir": "outputs\\pherc0139_r1_sheetlock",
@@ -86,7 +86,7 @@
       "ct_trend_end_drift_vx": -10.1,
       "gt_end_drift_vx": -13.27,
       "backend_timings": {
-        "auto_s": 3.57
+        "auto_s": 3.31
       },
       "methods": {
         "greedy_ridge": {
@@ -96,25 +96,25 @@
           "sheet_jump_rate_pct": 24.35,
           "crossings": 16252,
           "min_gap_vx": 0.0,
-          "runtime_s": 0.11
+          "runtime_s": 0.1
         },
         "independent_optimal": {
-          "mae_vx": 3.821,
-          "mae_um": 35.78,
-          "p95_vx": 14.835,
-          "sheet_jump_rate_pct": 23.93,
-          "crossings": 16885,
+          "mae_vx": 3.154,
+          "mae_um": 29.53,
+          "p95_vx": 14.824,
+          "sheet_jump_rate_pct": 14.75,
+          "crossings": 9907,
           "min_gap_vx": -0.003,
-          "runtime_s": 1.17
+          "runtime_s": 1.01
         },
         "sheetlock": {
-          "mae_vx": 2.414,
-          "mae_um": 22.6,
-          "p95_vx": 10.796,
-          "sheet_jump_rate_pct": 8.12,
+          "mae_vx": 2.535,
+          "mae_um": 23.73,
+          "p95_vx": 12.251,
+          "sheet_jump_rate_pct": 9.57,
           "crossings": 0,
           "min_gap_vx": 7.0,
-          "runtime_s": 3.57
+          "runtime_s": 3.31
         }
       }
     },
@@ -144,44 +144,44 @@
           "hole_p95_vx": 32.409
         },
         "independent_m7only": {
-          "mae_vx": 5.752,
-          "mae_um": 53.85,
-          "p95_vx": 20.807,
-          "sheet_jump_rate_pct": 34.47,
-          "crossings": 16448,
-          "min_gap_vx": -0.022,
-          "hole_mae_vx": 15.616,
-          "hole_p95_vx": 25.457
+          "mae_vx": 3.72,
+          "mae_um": 34.83,
+          "p95_vx": 12.307,
+          "sheet_jump_rate_pct": 21.7,
+          "crossings": 10067,
+          "min_gap_vx": -0.474,
+          "hole_mae_vx": 7.164,
+          "hole_p95_vx": 19.124
         },
         "sheetlock_m7only": {
-          "mae_vx": 4.565,
-          "mae_um": 42.74,
-          "p95_vx": 14.892,
-          "sheet_jump_rate_pct": 21.24,
+          "mae_vx": 3.192,
+          "mae_um": 29.88,
+          "p95_vx": 9.525,
+          "sheet_jump_rate_pct": 12.52,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "hole_mae_vx": 9.232,
-          "hole_p95_vx": 19.955
+          "hole_mae_vx": 3.347,
+          "hole_p95_vx": 7.362
         },
         "sheetlock_ct_m7_nolag": {
-          "mae_vx": 4.443,
-          "mae_um": 41.59,
-          "p95_vx": 14.494,
-          "sheet_jump_rate_pct": 20.51,
+          "mae_vx": 3.102,
+          "mae_um": 29.04,
+          "p95_vx": 8.892,
+          "sheet_jump_rate_pct": 14.09,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "hole_mae_vx": 8.267,
-          "hole_p95_vx": 19.674
+          "hole_mae_vx": 3.48,
+          "hole_p95_vx": 7.244
         },
         "sheetlock_ct_m7": {
-          "mae_vx": 4.461,
-          "mae_um": 41.77,
-          "p95_vx": 14.72,
-          "sheet_jump_rate_pct": 20.55,
+          "mae_vx": 3.095,
+          "mae_um": 28.98,
+          "p95_vx": 8.933,
+          "sheet_jump_rate_pct": 13.9,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "hole_mae_vx": 8.459,
-          "hole_p95_vx": 19.552
+          "hole_mae_vx": 3.616,
+          "hole_p95_vx": 7.891
         }
       }
     },
@@ -195,42 +195,42 @@
       ],
       "methods": {
         "independent_intact": {
-          "mae_vx": 4.488,
-          "mae_um": 42.02,
-          "p95_vx": 18.191,
-          "sheet_jump_rate_pct": 27.35,
-          "crossings": 11150,
-          "min_gap_vx": -0.004,
-          "runtime_s": 1.29
+          "mae_vx": 2.772,
+          "mae_um": 25.95,
+          "p95_vx": 7.804,
+          "sheet_jump_rate_pct": 15.5,
+          "crossings": 9711,
+          "min_gap_vx": -0.168,
+          "runtime_s": 1.01
         },
         "sheetlock_intact": {
-          "mae_vx": 3.039,
-          "mae_um": 28.46,
-          "p95_vx": 8.729,
-          "sheet_jump_rate_pct": 15.66,
+          "mae_vx": 2.069,
+          "mae_um": 19.37,
+          "p95_vx": 5.134,
+          "sheet_jump_rate_pct": 2.68,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "runtime_s": 4.12
+          "runtime_s": 2.37
         },
         "independent_hole_ct_m7": {
-          "mae_vx": 5.264,
-          "mae_um": 49.28,
-          "p95_vx": 19.617,
-          "sheet_jump_rate_pct": 32.98,
-          "crossings": 13206,
-          "min_gap_vx": -0.002,
-          "hole_mae_vx": 11.126,
-          "hole_p95_vx": 21.979
+          "mae_vx": 3.195,
+          "mae_um": 29.91,
+          "p95_vx": 10.506,
+          "sheet_jump_rate_pct": 18.6,
+          "crossings": 8984,
+          "min_gap_vx": -0.005,
+          "hole_mae_vx": 5.724,
+          "hole_p95_vx": 19.034
         },
         "sheetlock_hole_ct_m7": {
-          "mae_vx": 4.93,
-          "mae_um": 46.15,
-          "p95_vx": 15.902,
-          "sheet_jump_rate_pct": 23.73,
+          "mae_vx": 2.329,
+          "mae_um": 21.8,
+          "p95_vx": 5.939,
+          "sheet_jump_rate_pct": 6.75,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "hole_mae_vx": 9.817,
-          "hole_p95_vx": 20.858
+          "hole_mae_vx": 3.459,
+          "hole_p95_vx": 8.444
         }
       }
     },
@@ -260,15 +260,15 @@
           "crossings": 9992
         },
         "independent_optimal": {
-          "target_mae_vx": 8.596,
-          "target_mae_um": 80.48,
-          "target_p95_vx": 21.697,
-          "crossings": 9974
+          "target_mae_vx": 7.849,
+          "target_mae_um": 73.48,
+          "target_p95_vx": 20.497,
+          "crossings": 6359
         },
         "sheetlock": {
-          "target_mae_vx": 8.548,
-          "target_mae_um": 80.02,
-          "target_p95_vx": 21.798,
+          "target_mae_vx": 7.935,
+          "target_mae_um": 74.28,
+          "target_p95_vx": 20.516,
           "crossings": 0
         }
       },
@@ -303,16 +303,16 @@
           "mean_energy": 0.819
         },
         "independent_optimal": {
-          "crossings": 43764,
-          "min_gap_vx": -0.02,
-          "gap_std_vx": 3.07,
-          "mean_energy": 0.498
+          "crossings": 9984,
+          "min_gap_vx": -0.12,
+          "gap_std_vx": 5.88,
+          "mean_energy": 0.519
         },
         "sheetlock": {
           "crossings": 0,
           "min_gap_vx": 7.0,
-          "gap_std_vx": 2.25,
-          "mean_energy": 0.295
+          "gap_std_vx": 1.84,
+          "mean_energy": 0.298
         }
       }
     },
@@ -327,7 +327,7 @@
       "num_sheets": 6,
       "d_min_used": 4,
       "d_max_used": 27,
-      "peak_rss_mb": 1897.2,
+      "peak_rss_mb": 2437.8,
       "methods": {
         "greedy_ridge": {
           "mae_vx": 3.083,
@@ -336,28 +336,28 @@
           "sheet_jump_rate_pct": 24.69,
           "crossings": 87613,
           "min_gap_vx": 0.0,
-          "runtime_s": 0.57,
-          "slices_per_s": 446.7
+          "runtime_s": 0.58,
+          "slices_per_s": 443.1
         },
         "independent_optimal": {
-          "mae_vx": 3.357,
-          "mae_um": 31.42,
-          "p95_vx": 11.812,
-          "sheet_jump_rate_pct": 21.28,
-          "crossings": 58809,
-          "min_gap_vx": -0.004,
-          "runtime_s": 8.09,
-          "slices_per_s": 31.6
+          "mae_vx": 2.446,
+          "mae_um": 22.9,
+          "p95_vx": 9.005,
+          "sheet_jump_rate_pct": 19.5,
+          "crossings": 66788,
+          "min_gap_vx": -0.863,
+          "runtime_s": 6.97,
+          "slices_per_s": 36.7
         },
         "sheetlock": {
-          "mae_vx": 3.437,
-          "mae_um": 32.18,
-          "p95_vx": 11.554,
-          "sheet_jump_rate_pct": 18.69,
+          "mae_vx": 2.223,
+          "mae_um": 20.81,
+          "p95_vx": 8.078,
+          "sheet_jump_rate_pct": 10.69,
           "crossings": 0,
           "min_gap_vx": 4.0,
-          "runtime_s": 18.26,
-          "slices_per_s": 14.0
+          "runtime_s": 13.57,
+          "slices_per_s": 18.9
         }
       },
       "vc_reader_audit": {
@@ -371,7 +371,7 @@
       "model": "scrollprize/ink_9um (hybrid_3d2d-seed43/step-020000.pth, MIT, strict=True)",
       "device": "cuda (NVIDIA GeForce RTX 4060 Laptop GPU)",
       "surface_smooth_sigma_primary": 2.0,
-      "official_sv_crop_inference_s": 0.791,
+      "official_sv_crop_inference_s": 0.999,
       "inference_windows": {
         "single": {
           "layer_start": 6,
@@ -427,17 +427,17 @@
       "fairing_ablation_summary": {
         "raw_sigma0_mean_hole_r_w026_w029": {
           "greedy_m7": 0.1447,
-          "indep_m7": 0.3031,
-          "indep_CTm7": 0.3951,
-          "sheetlock_CTm7_nolag": 0.1854,
-          "sheetlock_CTm7": 0.1332
+          "indep_m7": 0.5824,
+          "indep_CTm7": 0.3357,
+          "sheetlock_CTm7_nolag": 0.1995,
+          "sheetlock_CTm7": 0.2194
         },
         "c2_sigma2_mean_hole_r_w026_w029": {
           "greedy_m7": 0.0298,
-          "indep_m7": 0.4098,
-          "indep_CTm7": 0.4799,
-          "sheetlock_CTm7_nolag": 0.5648,
-          "sheetlock_CTm7": 0.5576
+          "indep_m7": 0.6751,
+          "indep_CTm7": 0.5458,
+          "sheetlock_CTm7_nolag": 0.5982,
+          "sheetlock_CTm7": 0.5196
         }
       },
       "pherc0139_256sl_hole_recovery": {
@@ -449,8 +449,8 @@
         ],
         "stack_crossings": {
           "greedy_m7": 203095,
-          "indep_m7": 46222,
-          "indep_CTm7": 50796,
+          "indep_m7": 46786,
+          "indep_CTm7": 49043,
           "sheetlock_CTm7_nolag": 0,
           "sheetlock_CTm7": 0
         },
@@ -491,123 +491,123 @@
                 }
               },
               "indep_m7": {
-                "geo_mae_vx": 2.825,
-                "hole_mae_vx": 4.833,
-                "hole_med_signed_vx": -3.265,
+                "geo_mae_vx": 2.503,
+                "hole_mae_vx": 3.821,
+                "hole_med_signed_vx": -2.821,
                 "full": {
-                  "pearson_r": 0.5955,
-                  "dice_f1": 0.5219,
-                  "auroc": 0.8272
+                  "pearson_r": 0.4215,
+                  "dice_f1": 0.509,
+                  "auroc": 0.8612
                 },
                 "hole": {
-                  "pearson_r": 0.2454,
-                  "dice_f1": 0.4127,
-                  "auroc": 0.7622
+                  "pearson_r": 0.4542,
+                  "dice_f1": 0.1252,
+                  "auroc": 0.7998
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.5077,
-                  "dice_f1": 0.4163,
-                  "auroc": 0.7395
+                  "pearson_r": 0.526,
+                  "dice_f1": 0.5073,
+                  "auroc": 0.807
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.2606,
-                  "dice_f1": 0.4188,
-                  "auroc": 0.7532
+                  "pearson_r": 0.4969,
+                  "dice_f1": 0.314,
+                  "auroc": 0.8514
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.1891,
-                  "dice_f1": 0.2957,
-                  "auroc": 0.749
+                  "pearson_r": 0.5918,
+                  "dice_f1": 0.5068,
+                  "auroc": 0.9028
                 }
               },
               "indep_CTm7": {
-                "geo_mae_vx": 2.562,
-                "hole_mae_vx": 3.771,
-                "hole_med_signed_vx": -2.549,
+                "geo_mae_vx": 2.599,
+                "hole_mae_vx": 4.215,
+                "hole_med_signed_vx": -2.045,
                 "full": {
-                  "pearson_r": 0.6096,
-                  "dice_f1": 0.4712,
-                  "auroc": 0.7722
+                  "pearson_r": 0.3395,
+                  "dice_f1": 0.4878,
+                  "auroc": 0.7939
                 },
                 "hole": {
-                  "pearson_r": 0.1044,
-                  "dice_f1": 0.2094,
-                  "auroc": 0.6164
+                  "pearson_r": 0.2597,
+                  "dice_f1": 0.2034,
+                  "auroc": 0.6336
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.4914,
-                  "dice_f1": 0.3881,
-                  "auroc": 0.6882
+                  "pearson_r": 0.3878,
+                  "dice_f1": 0.3792,
+                  "auroc": 0.7157
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.0407,
-                  "dice_f1": 0.1018,
-                  "auroc": 0.5262
+                  "pearson_r": 0.0955,
+                  "dice_f1": 0.0661,
+                  "auroc": 0.6088
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": -0.13,
-                  "dice_f1": 0.0039,
-                  "auroc": 0.3002
+                  "pearson_r": -0.2775,
+                  "dice_f1": 0.0,
+                  "auroc": 0.1937
                 }
               },
               "sheetlock_CTm7_nolag": {
-                "geo_mae_vx": 3.093,
-                "hole_mae_vx": 4.252,
-                "hole_med_signed_vx": -2.868,
+                "geo_mae_vx": 3.056,
+                "hole_mae_vx": 4.746,
+                "hole_med_signed_vx": -4.303,
                 "full": {
-                  "pearson_r": 0.7629,
-                  "dice_f1": 0.5693,
-                  "auroc": 0.7723
+                  "pearson_r": 0.4652,
+                  "dice_f1": 0.4683,
+                  "auroc": 0.8467
                 },
                 "hole": {
-                  "pearson_r": 0.8736,
-                  "dice_f1": 0.8272,
-                  "auroc": 0.9745
+                  "pearson_r": 0.6114,
+                  "dice_f1": 0.3981,
+                  "auroc": 0.8748
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.5612,
-                  "dice_f1": 0.4135,
-                  "auroc": 0.7179
+                  "pearson_r": 0.6041,
+                  "dice_f1": 0.513,
+                  "auroc": 0.7804
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.7689,
-                  "dice_f1": 0.6938,
-                  "auroc": 0.9369
+                  "pearson_r": 0.7055,
+                  "dice_f1": 0.6391,
+                  "auroc": 0.9348
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": -0.1579,
-                  "dice_f1": 0.0318,
-                  "auroc": 0.3307
+                  "pearson_r": -0.1273,
+                  "dice_f1": 0.0148,
+                  "auroc": 0.4281
                 }
               },
               "sheetlock_CTm7": {
-                "geo_mae_vx": 3.093,
-                "hole_mae_vx": 4.33,
-                "hole_med_signed_vx": -2.984,
+                "geo_mae_vx": 3.173,
+                "hole_mae_vx": 5.155,
+                "hole_med_signed_vx": -4.885,
                 "full": {
-                  "pearson_r": 0.5678,
-                  "dice_f1": 0.3096,
-                  "auroc": 0.6614
+                  "pearson_r": 0.1961,
+                  "dice_f1": 0.4192,
+                  "auroc": 0.7443
                 },
                 "hole": {
-                  "pearson_r": 0.1621,
-                  "dice_f1": 0.1978,
-                  "auroc": 0.5951
+                  "pearson_r": 0.0109,
+                  "dice_f1": 0.0002,
+                  "auroc": 0.6043
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.4814,
-                  "dice_f1": 0.3171,
-                  "auroc": 0.7155
+                  "pearson_r": 0.2167,
+                  "dice_f1": 0.3529,
+                  "auroc": 0.6582
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.3868,
-                  "dice_f1": 0.3792,
-                  "auroc": 0.7082
+                  "pearson_r": -0.0606,
+                  "dice_f1": 0.0,
+                  "auroc": 0.6277
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.0012,
-                  "dice_f1": 0.0626,
-                  "auroc": 0.4867
+                  "pearson_r": -0.255,
+                  "dice_f1": 0.0039,
+                  "auroc": 0.2428
                 }
               }
             }
@@ -647,123 +647,123 @@
                 }
               },
               "indep_m7": {
-                "geo_mae_vx": 6.31,
-                "hole_mae_vx": 5.505,
-                "hole_med_signed_vx": -0.495,
+                "geo_mae_vx": 5.766,
+                "hole_mae_vx": 4.374,
+                "hole_med_signed_vx": -4.216,
                 "full": {
-                  "pearson_r": 0.5237,
-                  "dice_f1": 0.4773,
-                  "auroc": 0.7828
+                  "pearson_r": 0.5549,
+                  "dice_f1": 0.5563,
+                  "auroc": 0.7741
                 },
                 "hole": {
-                  "pearson_r": 0.4907,
-                  "dice_f1": 0.4168,
-                  "auroc": 0.7899
+                  "pearson_r": 0.639,
+                  "dice_f1": 0.5913,
+                  "auroc": 0.7942
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.5503,
-                  "dice_f1": 0.458,
-                  "auroc": 0.7475
+                  "pearson_r": 0.5398,
+                  "dice_f1": 0.5121,
+                  "auroc": 0.7979
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.5142,
-                  "dice_f1": 0.5145,
-                  "auroc": 0.7561
+                  "pearson_r": 0.5911,
+                  "dice_f1": 0.6557,
+                  "auroc": 0.8716
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.458,
-                  "dice_f1": 0.3598,
-                  "auroc": 0.7378
+                  "pearson_r": 0.5754,
+                  "dice_f1": 0.6036,
+                  "auroc": 0.7823
                 }
               },
               "indep_CTm7": {
-                "geo_mae_vx": 6.094,
-                "hole_mae_vx": 4.662,
-                "hole_med_signed_vx": -1.281,
+                "geo_mae_vx": 5.885,
+                "hole_mae_vx": 5.036,
+                "hole_med_signed_vx": -4.83,
                 "full": {
-                  "pearson_r": 0.4993,
-                  "dice_f1": 0.4475,
-                  "auroc": 0.7699
+                  "pearson_r": 0.477,
+                  "dice_f1": 0.4524,
+                  "auroc": 0.7092
                 },
                 "hole": {
-                  "pearson_r": 0.6987,
-                  "dice_f1": 0.4672,
-                  "auroc": 0.8559
+                  "pearson_r": 0.2381,
+                  "dice_f1": 0.1803,
+                  "auroc": 0.5938
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.5278,
-                  "dice_f1": 0.4492,
-                  "auroc": 0.7716
+                  "pearson_r": 0.5586,
+                  "dice_f1": 0.5188,
+                  "auroc": 0.7715
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.6621,
-                  "dice_f1": 0.467,
-                  "auroc": 0.8376
+                  "pearson_r": 0.4879,
+                  "dice_f1": 0.5556,
+                  "auroc": 0.7604
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.6566,
-                  "dice_f1": 0.5896,
-                  "auroc": 0.8816
+                  "pearson_r": 0.1583,
+                  "dice_f1": 0.0992,
+                  "auroc": 0.4907
                 }
               },
               "sheetlock_CTm7_nolag": {
-                "geo_mae_vx": 6.245,
-                "hole_mae_vx": 7.001,
-                "hole_med_signed_vx": -3.355,
+                "geo_mae_vx": 3.787,
+                "hole_mae_vx": 5.226,
+                "hole_med_signed_vx": -4.978,
                 "full": {
-                  "pearson_r": 0.4076,
-                  "dice_f1": 0.4225,
-                  "auroc": 0.7458
+                  "pearson_r": 0.3106,
+                  "dice_f1": 0.3876,
+                  "auroc": 0.7133
                 },
                 "hole": {
-                  "pearson_r": 0.5905,
-                  "dice_f1": 0.5537,
-                  "auroc": 0.7897
+                  "pearson_r": 0.0223,
+                  "dice_f1": 0.1932,
+                  "auroc": 0.6584
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.4769,
-                  "dice_f1": 0.4333,
-                  "auroc": 0.756
+                  "pearson_r": 0.351,
+                  "dice_f1": 0.3969,
+                  "auroc": 0.7203
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.5886,
-                  "dice_f1": 0.5922,
-                  "auroc": 0.7547
+                  "pearson_r": 0.1585,
+                  "dice_f1": 0.3572,
+                  "auroc": 0.7274
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.0734,
-                  "dice_f1": 0.0872,
-                  "auroc": 0.4452
+                  "pearson_r": 0.0962,
+                  "dice_f1": 0.0637,
+                  "auroc": 0.4959
                 }
               },
               "sheetlock_CTm7": {
-                "geo_mae_vx": 6.03,
-                "hole_mae_vx": 6.105,
-                "hole_med_signed_vx": -3.14,
+                "geo_mae_vx": 3.736,
+                "hole_mae_vx": 5.466,
+                "hole_med_signed_vx": -5.503,
                 "full": {
-                  "pearson_r": 0.4242,
-                  "dice_f1": 0.4525,
-                  "auroc": 0.7369
+                  "pearson_r": 0.54,
+                  "dice_f1": 0.4674,
+                  "auroc": 0.7261
                 },
                 "hole": {
-                  "pearson_r": 0.466,
-                  "dice_f1": 0.5281,
-                  "auroc": 0.6707
+                  "pearson_r": 0.4049,
+                  "dice_f1": 0.4657,
+                  "auroc": 0.6703
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.4843,
-                  "dice_f1": 0.4622,
-                  "auroc": 0.7428
+                  "pearson_r": 0.5709,
+                  "dice_f1": 0.5351,
+                  "auroc": 0.7549
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.5308,
-                  "dice_f1": 0.57,
-                  "auroc": 0.7074
+                  "pearson_r": 0.4854,
+                  "dice_f1": 0.6099,
+                  "auroc": 0.7769
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.0218,
-                  "dice_f1": 0.0587,
-                  "auroc": 0.4173
+                  "pearson_r": 0.144,
+                  "dice_f1": 0.0704,
+                  "auroc": 0.5762
                 }
               }
             }
@@ -803,123 +803,123 @@
                 }
               },
               "indep_m7": {
-                "geo_mae_vx": 3.671,
-                "hole_mae_vx": 6.186,
-                "hole_med_signed_vx": 1.74,
+                "geo_mae_vx": 3.121,
+                "hole_mae_vx": 3.283,
+                "hole_med_signed_vx": -2.655,
                 "full": {
-                  "pearson_r": 0.7645,
-                  "dice_f1": 0.6745,
-                  "auroc": 0.9193
+                  "pearson_r": 0.3614,
+                  "dice_f1": 0.3176,
+                  "auroc": 0.739
                 },
                 "hole": {
-                  "pearson_r": 0.31,
-                  "dice_f1": 0.3833,
-                  "auroc": 0.7387
+                  "pearson_r": 0.6407,
+                  "dice_f1": 0.584,
+                  "auroc": 0.8896
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.7969,
-                  "dice_f1": 0.748,
-                  "auroc": 0.947
+                  "pearson_r": 0.5522,
+                  "dice_f1": 0.4533,
+                  "auroc": 0.8099
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.4819,
-                  "dice_f1": 0.3802,
-                  "auroc": 0.7873
+                  "pearson_r": 0.7133,
+                  "dice_f1": 0.5442,
+                  "auroc": 0.9254
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.2523,
-                  "dice_f1": 0.2122,
-                  "auroc": 0.5834
+                  "pearson_r": 0.4058,
+                  "dice_f1": 0.4749,
+                  "auroc": 0.758
                 }
               },
               "indep_CTm7": {
-                "geo_mae_vx": 3.56,
-                "hole_mae_vx": 5.744,
-                "hole_med_signed_vx": -0.011,
+                "geo_mae_vx": 3.063,
+                "hole_mae_vx": 3.171,
+                "hole_med_signed_vx": -2.499,
                 "full": {
-                  "pearson_r": 0.7459,
-                  "dice_f1": 0.6478,
-                  "auroc": 0.9076
+                  "pearson_r": 0.396,
+                  "dice_f1": 0.3339,
+                  "auroc": 0.7504
                 },
                 "hole": {
-                  "pearson_r": 0.7528,
-                  "dice_f1": 0.736,
-                  "auroc": 0.9533
+                  "pearson_r": 0.7625,
+                  "dice_f1": 0.7248,
+                  "auroc": 0.8992
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.7736,
-                  "dice_f1": 0.6976,
-                  "auroc": 0.9402
+                  "pearson_r": 0.5513,
+                  "dice_f1": 0.4842,
+                  "auroc": 0.8168
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.6428,
-                  "dice_f1": 0.566,
-                  "auroc": 0.7625
+                  "pearson_r": 0.7253,
+                  "dice_f1": 0.5302,
+                  "auroc": 0.9002
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.4993,
-                  "dice_f1": 0.4067,
-                  "auroc": 0.7346
+                  "pearson_r": 0.605,
+                  "dice_f1": 0.5031,
+                  "auroc": 0.7036
                 }
               },
               "sheetlock_CTm7_nolag": {
-                "geo_mae_vx": 3.507,
-                "hole_mae_vx": 5.863,
-                "hole_med_signed_vx": 0.708,
+                "geo_mae_vx": 2.432,
+                "hole_mae_vx": 2.614,
+                "hole_med_signed_vx": -1.955,
                 "full": {
-                  "pearson_r": 0.7302,
-                  "dice_f1": 0.525,
-                  "auroc": 0.8011
+                  "pearson_r": 0.7341,
+                  "dice_f1": 0.5794,
+                  "auroc": 0.8773
                 },
                 "hole": {
-                  "pearson_r": 0.5865,
-                  "dice_f1": 0.5638,
-                  "auroc": 0.8787
+                  "pearson_r": 0.654,
+                  "dice_f1": 0.5548,
+                  "auroc": 0.8885
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.8054,
-                  "dice_f1": 0.698,
-                  "auroc": 0.9082
+                  "pearson_r": 0.8046,
+                  "dice_f1": 0.6187,
+                  "auroc": 0.9242
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.5231,
-                  "dice_f1": 0.49,
-                  "auroc": 0.7659
+                  "pearson_r": 0.7235,
+                  "dice_f1": 0.5425,
+                  "auroc": 0.915
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.4133,
-                  "dice_f1": 0.4082,
-                  "auroc": 0.76
+                  "pearson_r": -0.0373,
+                  "dice_f1": 0.1194,
+                  "auroc": 0.5002
                 }
               },
               "sheetlock_CTm7": {
-                "geo_mae_vx": 3.463,
-                "hole_mae_vx": 5.593,
-                "hole_med_signed_vx": 0.751,
+                "geo_mae_vx": 2.577,
+                "hole_mae_vx": 3.064,
+                "hole_med_signed_vx": -2.567,
                 "full": {
-                  "pearson_r": 0.6566,
-                  "dice_f1": 0.5789,
-                  "auroc": 0.8536
+                  "pearson_r": 0.8245,
+                  "dice_f1": 0.6789,
+                  "auroc": 0.91
                 },
                 "hole": {
-                  "pearson_r": 0.7083,
-                  "dice_f1": 0.6723,
-                  "auroc": 0.944
+                  "pearson_r": 0.7794,
+                  "dice_f1": 0.6686,
+                  "auroc": 0.929
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.7823,
-                  "dice_f1": 0.6949,
-                  "auroc": 0.9299
+                  "pearson_r": 0.8609,
+                  "dice_f1": 0.7275,
+                  "auroc": 0.9491
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.6427,
-                  "dice_f1": 0.5672,
-                  "auroc": 0.7966
+                  "pearson_r": 0.7543,
+                  "dice_f1": 0.5694,
+                  "auroc": 0.9129
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.1284,
-                  "dice_f1": 0.1496,
-                  "auroc": 0.6009
+                  "pearson_r": 0.2023,
+                  "dice_f1": 0.1345,
+                  "auroc": 0.593
                 }
               }
             }
@@ -959,123 +959,123 @@
                 }
               },
               "indep_m7": {
-                "geo_mae_vx": 4.656,
-                "hole_mae_vx": 10.238,
-                "hole_med_signed_vx": 9.978,
+                "geo_mae_vx": 3.235,
+                "hole_mae_vx": 2.716,
+                "hole_med_signed_vx": -0.001,
                 "full": {
-                  "pearson_r": 0.3171,
-                  "dice_f1": 0.3467,
-                  "auroc": 0.7568
+                  "pearson_r": 0.4964,
+                  "dice_f1": 0.4826,
+                  "auroc": 0.8501
                 },
                 "hole": {
-                  "pearson_r": 0.2335,
-                  "dice_f1": 0.3699,
-                  "auroc": 0.7505
+                  "pearson_r": 0.8166,
+                  "dice_f1": 0.6748,
+                  "auroc": 0.9095
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.3935,
-                  "dice_f1": 0.3779,
-                  "auroc": 0.7746
+                  "pearson_r": 0.5021,
+                  "dice_f1": 0.5062,
+                  "auroc": 0.8532
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.3824,
-                  "dice_f1": 0.4312,
-                  "auroc": 0.8178
+                  "pearson_r": 0.8989,
+                  "dice_f1": 0.6951,
+                  "auroc": 0.9425
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.3132,
-                  "dice_f1": 0.34,
-                  "auroc": 0.7893
+                  "pearson_r": 0.7567,
+                  "dice_f1": 0.6445,
+                  "auroc": 0.9174
                 }
               },
               "indep_CTm7": {
-                "geo_mae_vx": 4.766,
-                "hole_mae_vx": 9.687,
-                "hole_med_signed_vx": 9.939,
+                "geo_mae_vx": 3.278,
+                "hole_mae_vx": 2.92,
+                "hole_med_signed_vx": -1.312,
                 "full": {
-                  "pearson_r": 0.3285,
-                  "dice_f1": 0.3799,
-                  "auroc": 0.7584
+                  "pearson_r": 0.4951,
+                  "dice_f1": 0.4833,
+                  "auroc": 0.8554
                 },
                 "hole": {
-                  "pearson_r": 0.483,
-                  "dice_f1": 0.6413,
-                  "auroc": 0.8957
+                  "pearson_r": 0.8206,
+                  "dice_f1": 0.5518,
+                  "auroc": 0.8648
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.4062,
-                  "dice_f1": 0.4324,
-                  "auroc": 0.7621
+                  "pearson_r": 0.5038,
+                  "dice_f1": 0.5116,
+                  "auroc": 0.872
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.5739,
-                  "dice_f1": 0.6757,
-                  "auroc": 0.9231
+                  "pearson_r": 0.8745,
+                  "dice_f1": 0.6445,
+                  "auroc": 0.9041
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.5543,
-                  "dice_f1": 0.6191,
-                  "auroc": 0.9046
+                  "pearson_r": 0.8572,
+                  "dice_f1": 0.6441,
+                  "auroc": 0.8892
                 }
               },
               "sheetlock_CTm7_nolag": {
-                "geo_mae_vx": 4.083,
-                "hole_mae_vx": 6.845,
-                "hole_med_signed_vx": 3.898,
+                "geo_mae_vx": 2.945,
+                "hole_mae_vx": 2.898,
+                "hole_med_signed_vx": -0.841,
                 "full": {
-                  "pearson_r": 0.4114,
-                  "dice_f1": 0.3551,
-                  "auroc": 0.74
+                  "pearson_r": 0.7327,
+                  "dice_f1": 0.5956,
+                  "auroc": 0.8909
                 },
                 "hole": {
-                  "pearson_r": 0.187,
-                  "dice_f1": 0.1481,
-                  "auroc": 0.5208
+                  "pearson_r": 0.7952,
+                  "dice_f1": 0.6384,
+                  "auroc": 0.9039
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.5359,
-                  "dice_f1": 0.4952,
-                  "auroc": 0.7957
+                  "pearson_r": 0.8042,
+                  "dice_f1": 0.6692,
+                  "auroc": 0.9341
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.3788,
-                  "dice_f1": 0.2714,
-                  "auroc": 0.6036
+                  "pearson_r": 0.8053,
+                  "dice_f1": 0.5941,
+                  "auroc": 0.8963
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.4128,
-                  "dice_f1": 0.3107,
-                  "auroc": 0.6478
+                  "pearson_r": 0.8664,
+                  "dice_f1": 0.6333,
+                  "auroc": 0.8806
                 }
               },
               "sheetlock_CTm7": {
-                "geo_mae_vx": 4.016,
-                "hole_mae_vx": 6.437,
-                "hole_med_signed_vx": 3.249,
+                "geo_mae_vx": 2.992,
+                "hole_mae_vx": 3.111,
+                "hole_med_signed_vx": -1.52,
                 "full": {
-                  "pearson_r": 0.5507,
-                  "dice_f1": 0.4506,
-                  "auroc": 0.748
+                  "pearson_r": 0.7876,
+                  "dice_f1": 0.5911,
+                  "auroc": 0.8915
                 },
                 "hole": {
-                  "pearson_r": 0.6929,
-                  "dice_f1": 0.5296,
-                  "auroc": 0.8344
+                  "pearson_r": 0.8746,
+                  "dice_f1": 0.6484,
+                  "auroc": 0.8939
                 },
                 "full_multioffset": {
-                  "pearson_r": 0.6008,
-                  "dice_f1": 0.5415,
-                  "auroc": 0.7815
+                  "pearson_r": 0.8511,
+                  "dice_f1": 0.6785,
+                  "auroc": 0.9365
                 },
                 "hole_multioffset": {
-                  "pearson_r": 0.6701,
-                  "dice_f1": 0.4433,
-                  "auroc": 0.7988
+                  "pearson_r": 0.8993,
+                  "dice_f1": 0.6869,
+                  "auroc": 0.9231
                 },
                 "hole_multioffset_raw_sigma0": {
-                  "pearson_r": 0.3815,
-                  "dice_f1": 0.4119,
-                  "auroc": 0.8275
+                  "pearson_r": 0.7864,
+                  "dice_f1": 0.6535,
+                  "auroc": 0.8724
                 }
               }
             }
@@ -1103,7 +1103,7 @@
       "scale_vs_v030": 21.33,
       "d_min_used": 4,
       "d_max_used": 33,
-      "peak_rss_mb": 866.3,
+      "peak_rss_mb": 1195.6,
       "streaming_stats": {
         "num_tiles": 9,
         "tiles_z": [
@@ -1146,26 +1146,26 @@
         ],
         "tile_z": 128,
         "overlap_z": 16,
-        "io_s": 13.99,
-        "solve_s": 99.59,
-        "wall_s": 113.73,
-        "slices_per_s": 10.3,
-        "wall_slices_per_s": 9.0,
-        "max_seam_diff_vx": 10.586,
-        "median_seam_diff_vx": 0.21,
+        "io_s": 14.86,
+        "solve_s": 119.02,
+        "wall_s": 134.04,
+        "slices_per_s": 8.6,
+        "wall_slices_per_s": 7.6,
+        "max_seam_diff_vx": 6.503,
+        "median_seam_diff_vx": 0.138,
         "tile_ws_mb": [
-          250.1,
-          254.0,
-          254.4,
-          255.8,
-          257.1,
-          260.8,
-          260.2,
-          260.9,
-          261.9
+          306.4,
+          308.7,
+          310.2,
+          311.6,
+          312.3,
+          314.2,
+          315.8,
+          316.9,
+          317.3
         ],
-        "min_tile_ws_mb": 250.1,
-        "max_tile_ws_mb": 261.9,
+        "min_tile_ws_mb": 306.4,
+        "max_tile_ws_mb": 317.3,
         "tile_ct_lags_vx": [
           1.597,
           0.995,
@@ -1189,41 +1189,42 @@
           30.69
         ],
         "tile_eff_trend_w": [
-          0.02,
-          0.02,
-          0.02,
-          0.02,
-          0.02,
-          0.02,
-          0.02,
-          0.02,
-          0.02
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
         ],
-        "confidence_seam_pins": true
+        "confidence_seam_pins": true,
+        "curvilinear_guide": true
       },
-      "io_s": 13.99,
-      "solve_s": 99.59,
-      "wall_s": 113.73,
-      "slices_per_s": 10.3,
+      "io_s": 14.86,
+      "solve_s": 119.02,
+      "wall_s": 134.04,
+      "slices_per_s": 8.6,
       "exported_tifxyz_dir": "outputs\\pherc0139_1024sl_streaming",
       "vc_reader_audit": {
         "all_valid": true,
         "num_meshes": 6,
         "has_mask": true,
-        "max_abs_scale_dev_col": 1e-05,
-        "max_abs_scale_dev_row": 2e-05
+        "max_abs_scale_dev_col": 0.0,
+        "max_abs_scale_dev_row": 1e-05
       },
       "gt_coverage_pct": 100.0,
-      "mae_vx": 5.751,
-      "mae_um": 53.84,
-      "p95_vx": 18.613,
-      "sheet_jump_rate_pct": 25.36,
+      "mae_vx": 2.116,
+      "mae_um": 19.81,
+      "p95_vx": 6.958,
+      "sheet_jump_rate_pct": 5.61,
       "crossings": 0,
       "min_gap_vx": 4.0,
       "natural_dropout_pct": 17.69,
-      "natural_dropout_mae_vx": 9.247,
-      "natural_dropout_p95_vx": 23.287,
-      "natural_dropout_jump_pct": 54.25,
+      "natural_dropout_mae_vx": 4.431,
+      "natural_dropout_p95_vx": 9.276,
+      "natural_dropout_jump_pct": 17.3,
       "baselines_1024sl": {
         "greedy_ridge": {
           "gt_coverage_pct": 100.0,
@@ -1237,43 +1238,43 @@
           "natural_dropout_mae_vx": 6.911,
           "natural_dropout_p95_vx": 13.615,
           "natural_dropout_jump_pct": 56.52,
-          "solve_s": 2.6
+          "solve_s": 2.64
         },
         "independent_optimal": {
           "gt_coverage_pct": 100.0,
-          "mae_vx": 5.529,
-          "mae_um": 51.76,
-          "p95_vx": 19.044,
-          "sheet_jump_rate_pct": 28.72,
-          "crossings": 204351,
-          "min_gap_vx": -0.015,
+          "mae_vx": 2.679,
+          "mae_um": 25.08,
+          "p95_vx": 9.982,
+          "sheet_jump_rate_pct": 17.32,
+          "crossings": 209953,
+          "min_gap_vx": -1.717,
           "natural_dropout_pct": 17.69,
-          "natural_dropout_mae_vx": 9.53,
-          "natural_dropout_p95_vx": 22.124,
-          "natural_dropout_jump_pct": 67.03,
-          "solve_s": 39.88
+          "natural_dropout_mae_vx": 7.009,
+          "natural_dropout_p95_vx": 12.91,
+          "natural_dropout_jump_pct": 58.63,
+          "solve_s": 32.44
         }
       },
       "clean_subprocess_scaling": {
         "48sl_monolithic": {
-          "peak_rss_mb": 314.6,
-          "solve_s": 4.17,
-          "io_s": 0.64,
-          "mae_vx": 2.974,
+          "peak_rss_mb": 415.8,
+          "solve_s": 3.64,
+          "io_s": 0.51,
+          "mae_vx": 2.119,
           "crossings": 0
         },
         "256sl_monolithic": {
-          "peak_rss_mb": 1236.4,
-          "solve_s": 19.8,
-          "io_s": 2.47,
-          "mae_vx": 3.437,
+          "peak_rss_mb": 1776.6,
+          "solve_s": 22.67,
+          "io_s": 2.71,
+          "mae_vx": 2.223,
           "crossings": 0
         },
         "1024sl_streaming": {
-          "peak_rss_mb": 866.3,
-          "solve_s": 99.59,
-          "io_s": 13.99,
-          "mae_vx": 5.751,
+          "peak_rss_mb": 1195.6,
+          "solve_s": 119.02,
+          "io_s": 14.86,
+          "mae_vx": 2.116,
           "crossings": 0
         }
       }
@@ -1287,8 +1288,8 @@
           156,
           104,
           152,
-          35,
-          59
+          32,
+          56
         ],
         "tear_masked_tifxyz_audit": {
           "valid": true,
@@ -1301,13 +1302,13 @@
           "has_mask": true,
           "valid_count": 324,
           "scale_xy": [
-            0.04841587272426211,
-            0.05005610580731961
+            0.04843273136422326,
+            0.05025234706752949
           ],
-          "scale_dev_col": 1e-05,
-          "scale_dev_row": 1e-05,
-          "area": 117066.34375,
-          "uuid": "d54a71f7ee0a4c05",
+          "scale_dev_col": -0.0,
+          "scale_dev_row": 0.0,
+          "area": 116030.203125,
+          "uuid": "2c84b94f69a440ab",
           "format": "tifxyz",
           "type": "seg",
           "errors": []
@@ -1317,93 +1318,93 @@
         "r1_w028": {
           "mesh": "outputs\\pherc0139_r1_sheetlock\\w028_sheetlock.tifxyz",
           "exit_code": 0,
-          "runtime_s": 0.103,
-          "obj_bytes": 9521,
+          "runtime_s": 2.401,
+          "obj_bytes": 9508,
           "vertices": 72,
           "faces": 92,
-          "stdout": "Point dims: [24 x 3] cols: 24 rows: 3\nUVs: scaled by stride/scale from meta.json  (u*= 20.9143, v*= 23.636 )\n      (meta scale = [0.0478142, 0.0423084])",
+          "stdout": "Point dims: [24 x 3] cols: 24 rows: 3\nUVs: scaled by stride/scale from meta.json  (u*= 20.6694, v*= 23.6526 )\n      (meta scale = [0.0483807, 0.0422787])",
           "stderr": ""
         },
         "sl256_w028": {
           "mesh": "outputs\\pherc0139_256sl_sheetlock\\w028_256sl_sheetlock.tifxyz",
           "exit_code": 0,
-          "runtime_s": 0.094,
-          "obj_bytes": 54109,
+          "runtime_s": 0.089,
+          "obj_bytes": 54097,
           "vertices": 336,
           "faces": 598,
-          "stdout": "Point dims: [24 x 14] cols: 24 rows: 14\nUVs: scaled by stride/scale from meta.json  (u*= 20.5876, v*= 19.9732 )\n      (meta scale = [0.0485728, 0.0500672])",
+          "stdout": "Point dims: [24 x 14] cols: 24 rows: 14\nUVs: scaled by stride/scale from meta.json  (u*= 20.5443, v*= 19.8787 )\n      (meta scale = [0.0486752, 0.0503052])",
           "stderr": ""
         },
         "sl1024_all_6_wraps": {
           "w025": {
             "mesh": "outputs\\pherc0139_1024sl_streaming\\w025_1024sl_sheetlock.tifxyz",
             "exit_code": 0,
-            "runtime_s": 0.078,
-            "obj_bytes": 204676,
+            "runtime_s": 0.077,
+            "obj_bytes": 204689,
             "vertices": 1196,
             "faces": 2244,
-            "stdout": "Point dims: [23 x 52] cols: 23 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.1871, v*= 20.6904 )\n      (meta scale = [0.0495365, 0.0483315])",
+            "stdout": "Point dims: [23 x 52] cols: 23 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.2721, v*= 20.5372 )\n      (meta scale = [0.0493289, 0.0486922])",
             "stderr": ""
           },
           "w026": {
             "mesh": "outputs\\pherc0139_1024sl_streaming\\w026_1024sl_sheetlock.tifxyz",
             "exit_code": 0,
-            "runtime_s": 0.096,
-            "obj_bytes": 204761,
-            "vertices": 1196,
-            "faces": 2244,
-            "stdout": "Point dims: [23 x 52] cols: 23 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.8652, v*= 20.7745 )\n      (meta scale = [0.0479268, 0.048136])",
+            "runtime_s": 0.076,
+            "obj_bytes": 214676,
+            "vertices": 1248,
+            "faces": 2346,
+            "stdout": "Point dims: [24 x 52] cols: 24 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 19.8946, v*= 20.6423 )\n      (meta scale = [0.0502649, 0.0484442])",
             "stderr": ""
           },
           "w027": {
             "mesh": "outputs\\pherc0139_1024sl_streaming\\w027_1024sl_sheetlock.tifxyz",
             "exit_code": 0,
-            "runtime_s": 0.087,
-            "obj_bytes": 214700,
+            "runtime_s": 0.077,
+            "obj_bytes": 214778,
             "vertices": 1248,
             "faces": 2346,
-            "stdout": "Point dims: [24 x 52] cols: 24 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.4044, v*= 20.9701 )\n      (meta scale = [0.049009, 0.047687])",
+            "stdout": "Point dims: [24 x 52] cols: 24 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.2458, v*= 20.7212 )\n      (meta scale = [0.0493929, 0.0482598])",
             "stderr": ""
           },
           "w028": {
             "mesh": "outputs\\pherc0139_1024sl_streaming\\w028_1024sl_sheetlock.tifxyz",
             "exit_code": 0,
-            "runtime_s": 0.078,
-            "obj_bytes": 214687,
+            "runtime_s": 0.079,
+            "obj_bytes": 214792,
             "vertices": 1248,
             "faces": 2346,
-            "stdout": "Point dims: [24 x 52] cols: 24 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.6971, v*= 20.9544 )\n      (meta scale = [0.048316, 0.0477226])",
+            "stdout": "Point dims: [24 x 52] cols: 24 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.6047, v*= 20.6836 )\n      (meta scale = [0.0485326, 0.0483476])",
             "stderr": ""
           },
           "w029": {
             "mesh": "outputs\\pherc0139_1024sl_streaming\\w029_1024sl_sheetlock.tifxyz",
             "exit_code": 0,
-            "runtime_s": 0.091,
-            "obj_bytes": 224584,
+            "runtime_s": 0.075,
+            "obj_bytes": 224610,
             "vertices": 1300,
             "faces": 2448,
-            "stdout": "Point dims: [25 x 52] cols: 25 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.2811, v*= 20.8766 )\n      (meta scale = [0.049307, 0.0479006])",
+            "stdout": "Point dims: [25 x 52] cols: 25 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.2749, v*= 20.7707 )\n      (meta scale = [0.049322, 0.0481448])",
             "stderr": ""
           },
           "w030": {
             "mesh": "outputs\\pherc0139_1024sl_streaming\\w030_1024sl_sheetlock.tifxyz",
             "exit_code": 0,
-            "runtime_s": 0.093,
-            "obj_bytes": 234410,
-            "vertices": 1352,
-            "faces": 2550,
-            "stdout": "Point dims: [26 x 52] cols: 26 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 19.9505, v*= 20.8234 )\n      (meta scale = [0.0501241, 0.0480229])",
+            "runtime_s": 0.078,
+            "obj_bytes": 224590,
+            "vertices": 1300,
+            "faces": 2448,
+            "stdout": "Point dims: [25 x 52] cols: 25 rows: 52\nUVs: scaled by stride/scale from meta.json  (u*= 20.6809, v*= 20.8327 )\n      (meta scale = [0.0483539, 0.0480014])",
             "stderr": ""
           }
         },
         "sl256_w028_tear_masked": {
           "mesh": "outputs\\pherc0139_256sl_tear_masked\\w028_tear_masked.tifxyz",
           "exit_code": 0,
-          "runtime_s": 0.093,
-          "obj_bytes": 51385,
+          "runtime_s": 0.092,
+          "obj_bytes": 51376,
           "vertices": 324,
           "faces": 558,
-          "stdout": "Point dims: [24 x 14] cols: 24 rows: 14\nUVs: scaled by stride/scale from meta.json  (u*= 20.6544, v*= 19.9776 )\n      (meta scale = [0.0484159, 0.0500561])",
+          "stdout": "Point dims: [24 x 14] cols: 24 rows: 14\nUVs: scaled by stride/scale from meta.json  (u*= 20.6472, v*= 19.8996 )\n      (meta scale = [0.0484327, 0.0502523])",
           "stderr": ""
         }
       },
@@ -1415,76 +1416,76 @@
           "exit_code": null,
           "win64_exit_teardown_hang": true,
           "all_tiles_100pct": true,
-          "runtime_s": 20.024,
+          "runtime_s": 20.136,
           "num_tifs": 5,
           "slices": [
             {
               "file": "00.tif",
               "shape": [
-                280,
-                494
+                278,
+                493
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 75.46,
-              "std": 47.0,
-              "zero_frac_pct": 11.09
+              "mean": 70.12,
+              "std": 46.94,
+              "zero_frac_pct": 11.15
             },
             {
               "file": "01.tif",
               "shape": [
-                280,
-                494
+                278,
+                493
               ],
               "dtype": "uint8",
               "min": 0,
-              "max": 253,
-              "mean": 81.75,
-              "std": 47.25,
-              "zero_frac_pct": 11.09
+              "max": 255,
+              "mean": 76.09,
+              "std": 48.3,
+              "zero_frac_pct": 11.15
             },
             {
               "file": "02.tif",
               "shape": [
-                280,
-                494
+                278,
+                493
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 87.08,
-              "std": 46.65,
-              "zero_frac_pct": 11.09
+              "mean": 84.25,
+              "std": 47.85,
+              "zero_frac_pct": 11.15
             },
             {
               "file": "03.tif",
               "shape": [
-                280,
-                494
+                278,
+                493
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 89.0,
-              "std": 46.2,
-              "zero_frac_pct": 11.09
+              "mean": 90.52,
+              "std": 46.39,
+              "zero_frac_pct": 11.15
             },
             {
               "file": "04.tif",
               "shape": [
-                280,
-                494
+                278,
+                493
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 87.9,
-              "std": 46.06,
-              "zero_frac_pct": 11.09
+              "mean": 91.95,
+              "std": 45.97,
+              "zero_frac_pct": 11.15
             }
           ],
-          "log_tail": ".000000,     0.000000,     0.000000,     1.000000]\nzarr dataset size for group 0 [304 335 619 ]\nSource dtype: uint8\nchunk shape [64 64 64 ]\nVoxel size (command line): 9.362 micrometer\nRequested output pixel size (group 0, scale 1): 9.362 micrometer\nSurface interpolation: bicubic\nRendering: F:\\ai\\test\\sheetlock\\outputs\\pherc0139_256sl_sheetlock\\w028_256sl_sheetlock.tifxyz -> F:\\ai\\test\\sheetlock\\_scratch\\vc3d_test\\w028_256sl_render_v050 (tif)\nds_level=0 ds_scale=1 sA=1 Pg=1 render_scale=1\nrendering 494x280 at scale 1 crop [494\u00d7280 from (0,0)]\n  tile 12/12 (100%)  998.2 tiles/s  0m00s  eta 0m00s"
+          "log_tail": ".000000,     0.000000,     0.000000,     1.000000]\nzarr dataset size for group 0 [304 335 619 ]\nSource dtype: uint8\nchunk shape [64 64 64 ]\nVoxel size (command line): 9.362 micrometer\nRequested output pixel size (group 0, scale 1): 9.362 micrometer\nSurface interpolation: bicubic\nRendering: F:\\ai\\test\\sheetlock\\outputs\\pherc0139_256sl_sheetlock\\w028_256sl_sheetlock.tifxyz -> F:\\ai\\test\\sheetlock\\_scratch\\vc3d_test\\w028_256sl_render_v050 (tif)\nds_level=0 ds_scale=1 sA=1 Pg=1 render_scale=1\nrendering 493x278 at scale 1 crop [493\u00d7278 from (0,0)]\n  tile 12/12 (100%)  249.4 tiles/s  0m00s  eta 0m00s"
         },
         "sl256_w028_tear_masked": {
           "mesh": "outputs\\pherc0139_256sl_tear_masked\\w028_tear_masked.tifxyz",
@@ -1493,76 +1494,76 @@
           "exit_code": null,
           "win64_exit_teardown_hang": true,
           "all_tiles_100pct": true,
-          "runtime_s": 20.02,
+          "runtime_s": 20.022,
           "num_tifs": 5,
           "slices": [
             {
               "file": "00.tif",
               "shape": [
-                280,
+                279,
                 496
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 71.96,
-              "std": 49.56,
-              "zero_frac_pct": 17.01
+              "mean": 66.66,
+              "std": 48.85,
+              "zero_frac_pct": 16.98
             },
             {
               "file": "01.tif",
               "shape": [
-                280,
+                279,
                 496
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 77.58,
-              "std": 50.31,
-              "zero_frac_pct": 17.01
+              "mean": 72.05,
+              "std": 50.58,
+              "zero_frac_pct": 16.98
             },
             {
               "file": "02.tif",
               "shape": [
-                280,
+                279,
                 496
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 81.97,
-              "std": 50.16,
-              "zero_frac_pct": 17.01
+              "mean": 79.34,
+              "std": 50.81,
+              "zero_frac_pct": 16.98
             },
             {
               "file": "03.tif",
               "shape": [
-                280,
+                279,
                 496
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 83.15,
-              "std": 49.86,
-              "zero_frac_pct": 17.01
+              "mean": 84.84,
+              "std": 50.19,
+              "zero_frac_pct": 16.98
             },
             {
               "file": "04.tif",
               "shape": [
-                280,
+                279,
                 496
               ],
               "dtype": "uint8",
               "min": 0,
               "max": 255,
-              "mean": 81.81,
-              "std": 49.63,
-              "zero_frac_pct": 17.01
+              "mean": 85.68,
+              "std": 50.01,
+              "zero_frac_pct": 16.98
             }
           ],
-          "log_tail": "  0.000000,     0.000000,     0.000000,     1.000000]\nzarr dataset size for group 0 [304 335 619 ]\nSource dtype: uint8\nchunk shape [64 64 64 ]\nVoxel size (command line): 9.362 micrometer\nRequested output pixel size (group 0, scale 1): 9.362 micrometer\nSurface interpolation: bicubic\nRendering: F:\\ai\\test\\sheetlock\\outputs\\pherc0139_256sl_tear_masked\\w028_tear_masked.tifxyz -> F:\\ai\\test\\sheetlock\\_scratch\\vc3d_test\\w028_tear_render_v050 (tif)\nds_level=0 ds_scale=1 sA=1 Pg=1 render_scale=1\nrendering 496x280 at scale 1 crop [496\u00d7280 from (0,0)]\n  tile 12/12 (100%)  964.2 tiles/s  0m00s  eta 0m00s"
+          "log_tail": "  0.000000,     0.000000,     0.000000,     1.000000]\nzarr dataset size for group 0 [304 335 619 ]\nSource dtype: uint8\nchunk shape [64 64 64 ]\nVoxel size (command line): 9.362 micrometer\nRequested output pixel size (group 0, scale 1): 9.362 micrometer\nSurface interpolation: bicubic\nRendering: F:\\ai\\test\\sheetlock\\outputs\\pherc0139_256sl_tear_masked\\w028_tear_masked.tifxyz -> F:\\ai\\test\\sheetlock\\_scratch\\vc3d_test\\w028_tear_render_v050 (tif)\nds_level=0 ds_scale=1 sA=1 Pg=1 render_scale=1\nrendering 496x279 at scale 1 crop [496\u00d7279 from (0,0)]\n  tile 12/12 (100%)  494.9 tiles/s  0m00s  eta 0m00s"
         }
       }
     }

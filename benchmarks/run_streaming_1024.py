@@ -22,7 +22,13 @@ from pathlib import Path
 import numpy as np
 
 from sheetlock.cylindrical import CylindricalFrame
-from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_sheet_spacing
+from sheetlock.energy import (
+    build_sheet_energy,
+    estimate_macro_trend,
+    estimate_sheet_spacing,
+    estimate_slope_field_3d,
+    integrate_wrap_characteristics,
+)
 from sheetlock.io_s3 import (
     S3ZarrVolume,
     download_tifxyz,
@@ -229,7 +235,9 @@ def main() -> None:
         seed_r = fill_seed_nans(gt_kzt[:, :, 0])
         t_sv0 = time.perf_counter()
         energy = build_sheet_energy(ct_cyl, m7_cyl, w_surf=1.0, w_ct=0.35, align_ct_lag=args.align_ct_lag)
-        trend_zt = estimate_macro_trend(ct_cyl)
+        guide_kzt = integrate_wrap_characteristics(
+            estimate_slope_field_3d(ct_cyl, energy_ztr=energy), seed_r, d_min=d_min, d_max=d_max, seed_t=0
+        )
         sol = solve_multilayer_3d(
             energy,
             K=K,
@@ -242,8 +250,7 @@ def main() -> None:
             lam_theta=0.18,
             lam_z=0.25,
             lam_coh=0.35,
-            trend_zt=trend_zt,
-            trend_anchor_weight=TREND_ANCHOR_W,
+            guide_kzt=guide_kzt,
             backend="auto",
         )
         solve_s = time.perf_counter() - t_sv0
@@ -291,6 +298,18 @@ def main() -> None:
             tiles.append((zs, ze))
             zs += stride
 
+        # Estimate d_min/d_max identically to 1024 mode for apples-to-apples curvilinear baseline
+        pf = CylindricalFrame(frame.center_xy_fn, frame.z_coords[496:528], frame.theta_coords, frame.r_coords)
+        pbz0, pbz1, pby0, pby1, pbx0, pbx1 = pf.bounding_box_zyx(pad=8)
+        p_ct = pf.resample_volume(ct_vol.read_box(pbz0, pbz1, pby0, pby1, pbx0, pbx1), (pbz0, pby0, pbx0), order=1)
+        p_m7 = pf.resample_volume(m7_vol.read_box(pbz0, pbz1, pby0, pby1, pbx0, pbx1), (pbz0, pby0, pbx0), order=1)
+        gf_b = np.diff(gt_kzt, axis=0)
+        gf_b = gf_b[np.isfinite(gf_b)]
+        _, dm_b, dx_b = estimate_sheet_spacing(p_ct, p_m7, r_min_lag=5, r_max_lag=28)
+        del p_ct, p_m7
+        d_min_b = max(4, min(dm_b, int(np.floor(np.percentile(gf_b, 2)))))
+        d_max_b = max(dx_b, int(np.ceil(np.percentile(gf_b, 98))) + 4)
+
         sol_g = np.empty((K, Nz, ntheta), dtype=np.float64)
         sol_i = np.empty((K, Nz, ntheta), dtype=np.float64)
         t_g = 0.0
@@ -302,14 +321,20 @@ def main() -> None:
             ct_t = sf.resample_volume(ct_vol.read_box(bz0, bz1, by0, by1, bx0, bx1), (bz0, by0, bx0), order=1)
             m7_t = sf.resample_volume(m7_vol.read_box(bz0, bz1, by0, by1, bx0, bx1), (bz0, by0, bx0), order=1)
             e_t = build_sheet_energy(ct_t, m7_t, w_surf=1.0, w_ct=0.35, align_ct_lag=args.align_ct_lag)
-            tr_t = estimate_macro_trend(ct_t)
+            guide_t = integrate_wrap_characteristics(
+                estimate_slope_field_3d(ct_t, energy_ztr=e_t),
+                seed_r[:, zs:ze],
+                d_min=d_min_b,
+                d_max=d_max_b,
+                seed_t=0,
+            )
             tg0 = time.perf_counter()
             rg = solve_greedy_ridge(e_t, seed_r[:, zs:ze], seed_t=0, delta_theta=2)
             t_g += time.perf_counter() - tg0
             ti0 = time.perf_counter()
             ri = solve_independent_optimal(
                 e_t, seed_r[:, zs:ze], seed_t=0, delta_theta=1, delta_z=1,
-                lam_theta=0.18, lam_z=0.25, trend_zt=tr_t, trend_anchor_weight=TREND_ANCHOR_W,
+                lam_theta=0.18, lam_z=0.25, guide_kzt=guide_t,
                 backend="auto",
             )
             t_i += time.perf_counter() - ti0
@@ -324,7 +349,7 @@ def main() -> None:
                 sol_g[:, prev_ze:ze] = rg[:, ov:]
                 sol_i[:, prev_ze:ze] = ri[:, ov:]
             prev_ze = ze
-            del ct_t, m7_t, e_t, tr_t, rg, ri
+            del ct_t, m7_t, e_t, guide_t, rg, ri
 
         metrics = {
             "mode": "1024_baselines",
@@ -376,7 +401,7 @@ def main() -> None:
             lam_theta=0.18,
             lam_z=0.25,
             lam_coh=0.35,
-            trend_anchor_weight=TREND_ANCHOR_W,
+            use_curvilinear_guide=True,
             backend="auto",
             collect_gc=True,
         )

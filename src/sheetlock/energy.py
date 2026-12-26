@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Optional, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates
 
 
 def estimate_sheet_spacing(
@@ -296,3 +296,166 @@ def detrend_volume(
     sampled = vol_ztr[zz, tt, r_clipped]
     out[valid] = sampled[valid]
     return out, u_min
+
+
+def estimate_slope_field_3d(
+    ct_cyl: np.ndarray,
+    energy_ztr: Optional[np.ndarray] = None,
+    smooth_sigma: Tuple[float, float, float] = (1.5, 1.2, 1.2),
+    tensor_sigma: Tuple[float, float, float] = (2.0, 5.0, 3.0),
+    radial_pool_sigma: float = 24.0,
+    ct_weight: float = 0.25,
+    slope_clip: float = 1.8,
+) -> np.ndarray:
+    """Estimate spatially varying 3D TLS sheet slope dr/dt (Nz, Nt, Nr).
+
+    Fuses coherence- and energy-normalized 2D polar structure tensors from
+    sheet-likeness `energy_ztr` (when provided) and raw CT (`ct_weight`), then
+    pools radially with zero-padded Gaussian smoothing (`mode='constant', cval=0.0`)
+    so noisy radial boundary pixels do not bias inner or outer wraps.
+    """
+    def _j_coh(vol: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        sm = gaussian_filter(vol.astype(np.float64, copy=False), sigma=smooth_sigma, mode="nearest")
+        gt = np.gradient(sm, axis=1)
+        gr = np.gradient(sm, axis=2)
+        j_tt = gaussian_filter(gt * gt, sigma=tensor_sigma, mode="nearest")
+        j_tr = gaussian_filter(gt * gr, sigma=tensor_sigma, mode="nearest")
+        j_rr = gaussian_filter(gr * gr, sigma=tensor_sigma, mode="nearest")
+        diff_j = j_rr - j_tt
+        sum_j = j_rr + j_tt
+        coh = (diff_j * diff_j + 4.0 * j_tr * j_tr) / (sum_j * sum_j + 1e-6)
+        scale = float(np.percentile(sum_j, 95)) + 1e-12
+        return (coh * j_tt) / scale, (coh * j_tr) / scale, (coh * j_rr) / scale
+
+    ct_tt, ct_tr, ct_rr = _j_coh(ct_cyl)
+    if energy_ztr is not None:
+        e_tt, e_tr, e_rr = _j_coh(energy_ztr)
+        f_tt = e_tt + float(ct_weight) * ct_tt
+        f_tr = e_tr + float(ct_weight) * ct_tr
+        f_rr = e_rr + float(ct_weight) * ct_rr
+    else:
+        f_tt, f_tr, f_rr = ct_tt, ct_tr, ct_rr
+
+    def _pool(arr: np.ndarray) -> np.ndarray:
+        a = gaussian_filter1d(arr, sigma=2.0, axis=0, mode="nearest")
+        a = gaussian_filter1d(a, sigma=5.0, axis=1, mode="nearest")
+        a = gaussian_filter1d(a, sigma=float(radial_pool_sigma), axis=2, mode="constant", cval=0.0)
+        return a
+
+    w_tt = _pool(f_tt)
+    w_tr = _pool(f_tr)
+    w_rr = _pool(f_rr)
+
+    diff = w_rr - w_tt
+    denom = diff + np.sqrt(diff * diff + 4.0 * w_tr * w_tr) + 1e-12
+    slope_ztr = (-2.0 * w_tr) / denom
+    return np.clip(slope_ztr, -float(slope_clip), float(slope_clip)).astype(np.float64)
+
+
+def _ode_march_rk2(
+    slope_ztr: np.ndarray,
+    start_r_kz: np.ndarray,
+    t_start: int,
+    t_end: int,
+    d_min: float | Sequence[float] | np.ndarray,
+    d_max: Optional[float | Sequence[float] | np.ndarray] = None,
+) -> np.ndarray:
+    """Integrate dr_k/dt = slope_ztr(z, t, r_k) from t_start to t_end inclusive via RK2."""
+    from sheetlock.solver import project_separated_sheets
+
+    K, Nz = start_r_kz.shape
+    _, _, Nr = slope_ztr.shape
+    step = 1 if t_end >= t_start else -1
+    length = abs(t_end - t_start) + 1
+    out = np.empty((K, Nz, length), dtype=np.float64)
+    cur = np.clip(np.asarray(start_r_kz, dtype=np.float64).copy(), 0.0, float(Nr - 1))
+    if K > 1:
+        cur = np.clip(project_separated_sheets(cur, d_min=d_min, d_max=d_max), 0.0, float(Nr - 1))
+    out[:, :, 0] = cur
+    z_idx = np.broadcast_to(np.arange(Nz, dtype=np.float64)[None, :], (K, Nz))
+
+    for i in range(length - 1):
+        t_cur = t_start + i * step
+        s1 = map_coordinates(
+            slope_ztr,
+            np.stack([z_idx, np.full((K, Nz), float(t_cur)), np.clip(cur, 0.0, float(Nr - 1))], axis=0),
+            order=1,
+            mode="nearest",
+        )
+        r_mid = np.clip(cur + 0.5 * step * s1, 0.0, float(Nr - 1))
+        s2 = map_coordinates(
+            slope_ztr,
+            np.stack([z_idx, np.full((K, Nz), float(t_cur) + 0.5 * step), r_mid], axis=0),
+            order=1,
+            mode="nearest",
+        )
+        cur = np.clip(cur + step * s2, 0.0, float(Nr - 1))
+        if K > 1:
+            cur = np.clip(project_separated_sheets(cur, d_min=d_min, d_max=d_max), 0.0, float(Nr - 1))
+        out[:, :, i + 1] = cur
+    return out
+
+
+def integrate_wrap_characteristics(
+    slope_ztr: np.ndarray,
+    seed_r_kz: np.ndarray,
+    d_min: float | Sequence[float] | np.ndarray,
+    d_max: Optional[float | Sequence[float] | np.ndarray] = None,
+    seed_t: int = 0,
+    extra_seeds: Optional[Dict[int, np.ndarray]] = None,
+) -> np.ndarray:
+    """Integrate per-wrap RK2 characteristic guides `(K, Nz, Nt)` with hard separation.
+
+    Supports single-sided seeding (`seed_t`) as well as multi-seed / two-sided
+    endpoint bridging (`extra_seeds`) by blending forward and backward RK2
+    characteristic trajectories linearly across each inter-seed interval.
+    """
+    from sheetlock.solver import project_separated_sheets
+
+    slope = np.asarray(slope_ztr, dtype=np.float64)
+    seed = np.asarray(seed_r_kz, dtype=np.float64)
+    K, Nz = seed.shape
+    Nz_s, Nt, Nr = slope.shape
+    if Nz_s != Nz:
+        raise ValueError(f"seed_r_kz Nz={Nz} != slope_ztr Nz={Nz_s}")
+
+    seed_map: Dict[int, np.ndarray] = {int(seed_t): seed}
+    if extra_seeds:
+        for tc, arr in extra_seeds.items():
+            tci = int(tc)
+            if not (0 <= tci < Nt):
+                raise ValueError(f"extra_seeds column {tci} out of range [0, {Nt})")
+            seed_map[tci] = np.asarray(arr, dtype=np.float64)
+
+    items = sorted(seed_map.items(), key=lambda kv: kv[0])
+    guide = np.empty((K, Nz, Nt), dtype=np.float64)
+
+    t_first, s_first = items[0]
+    if t_first > 0:
+        bwd = _ode_march_rk2(slope, s_first, t_first, 0, d_min=d_min, d_max=d_max)
+        guide[:, :, : t_first + 1] = bwd[:, :, ::-1]
+    else:
+        cur0 = np.clip(s_first.copy(), 0.0, float(Nr - 1))
+        if K > 1:
+            cur0 = np.clip(project_separated_sheets(cur0, d_min=d_min, d_max=d_max), 0.0, float(Nr - 1))
+        guide[:, :, 0] = cur0
+
+    for idx in range(len(items) - 1):
+        ta, sa = items[idx]
+        tb, sb = items[idx + 1]
+        if tb == ta:
+            continue
+        fwd = _ode_march_rk2(slope, sa, ta, tb, d_min=d_min, d_max=d_max)
+        bwd = _ode_march_rk2(slope, sb, tb, ta, d_min=d_min, d_max=d_max)[:, :, ::-1]
+        alpha = np.linspace(0.0, 1.0, tb - ta + 1, dtype=np.float64)[None, None, :]
+        seg = (1.0 - alpha) * fwd + alpha * bwd
+        if K > 1:
+            seg = np.clip(project_separated_sheets(seg, d_min=d_min, d_max=d_max), 0.0, float(Nr - 1))
+        guide[:, :, ta : tb + 1] = seg
+
+    t_last, s_last = items[-1]
+    if t_last < Nt - 1:
+        fwd = _ode_march_rk2(slope, s_last, t_last, Nt - 1, d_min=d_min, d_max=d_max)
+        guide[:, :, t_last:] = fwd
+
+    return guide

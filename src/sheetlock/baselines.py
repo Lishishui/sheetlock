@@ -64,6 +64,10 @@ def solve_independent_optimal(
     extra_seeds: Optional[Dict[int, np.ndarray]] = None,
     trend_zt: Optional[np.ndarray] = None,
     trend_anchor_weight: float = 0.0,
+    guide_kzt: Optional[np.ndarray] = None,
+    guide_band: int = 18,
+    guide_anchor_weight: float = 0.01,
+    guide_quad_weight: float = 0.0025,
     backend: str = "auto",
 ) -> np.ndarray:
     """Identical min-cut + sub-voxel solver run independently per sheet (K=1, no coupling)."""
@@ -89,5 +93,9 @@ def solve_independent_optimal(
         couple_inter_sheet=False,
         trend_zt=trend_zt,
         trend_anchor_weight=trend_anchor_weight,
+        guide_kzt=guide_kzt,
+        guide_band=guide_band,
+        guide_anchor_weight=guide_anchor_weight,
+        guide_quad_weight=guide_quad_weight,
         backend=backend,
     )

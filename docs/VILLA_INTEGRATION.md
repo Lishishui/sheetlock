@@ -31,8 +31,8 @@ Tested directly against `ScrollPrize/villa` release **`VC3D-54e1f07-2026-12-25-w
 
 ### `vc_render_tifxyz.exe --strict-scale --pyramid 0`
 
-- **Intact `w028_256sl_sheetlock.tifxyz`**: passes `--strict-scale`, renders **`12/12` tiles (100%)**, writes 5 LZW TIFFs (`00.tif`–`04.tif`, `280×494` `uint8`, center `02.tif` `mean=87.08`, `zero_frac=11.09%`).
-- **Tear-masked `w028_tear_masked.tifxyz`**: passes `--strict-scale`, renders **`12/12` tiles (100%)**, writes 5 LZW TIFFs (`280×496`, center `02.tif` `mean=81.97`, `zero_frac=17.01%` with crisp cutout).
+- **Intact `w028_256sl_sheetlock.tifxyz`**: passes `--strict-scale`, renders **`12/12` tiles (100%)**, writes 5 LZW TIFFs (`00.tif`–`04.tif`, `278×493` `uint8`, center `02.tif` `mean=84.25`, `zero_frac=11.15%`).
+- **Tear-masked `w028_tear_masked.tifxyz`**: passes `--strict-scale`, renders **`12/12` tiles (100%)**, writes 5 LZW TIFFs (`279×496`, center `02.tif` `mean=79.34`, `zero_frac=16.98%` with crisp cutout).
 - **Tamper check (`+30%` column scale)**: `--strict-scale` refuses rendering and writes **`0` TIFFs**.
 - **Upstream Win64 quirk**: On this Windows build, `vc_render_tifxyz.exe` hangs during process exit teardown *after* flushing output (even on early `--strict-scale` refusal); pass `--log-path` and enforce a timeout in headless scripts.
 

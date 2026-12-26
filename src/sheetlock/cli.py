@@ -9,7 +9,13 @@ from pathlib import Path
 import numpy as np
 
 from sheetlock.cylindrical import CylindricalFrame
-from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_sheet_spacing
+from sheetlock.energy import (
+    build_sheet_energy,
+    estimate_macro_trend,
+    estimate_sheet_spacing,
+    estimate_slope_field_3d,
+    integrate_wrap_characteristics,
+)
 from sheetlock.io_s3 import (
     S3ZarrVolume,
     load_transformed_umbilicus,
@@ -96,6 +102,7 @@ def _cmd_solve(args: argparse.Namespace) -> None:
             lam_z=args.lam_z,
             lam_coh=args.lam_coh,
             trend_anchor_weight=args.trend_anchor_weight,
+            use_curvilinear_guide=(not getattr(args, "no_curvilinear", False)),
             backend=args.backend,
         )
     else:
@@ -113,12 +120,20 @@ def _cmd_solve(args: argparse.Namespace) -> None:
             d_max_base = args.d_max
 
         energy = build_sheet_energy(ct_cyl, surf_cyl, w_surf=args.w_surf, w_ct=args.w_ct, align_ct_lag=align_lag)
-        trend_zt = estimate_macro_trend(ct_cyl) if args.trend_anchor_weight > 0.0 else None
+        use_curv = not getattr(args, "no_curvilinear", False)
         seed_r = None
         d_max_use = d_max_base
-        if args.adaptive_void_dmax:
-            seed_r = auto_seed_sheets(energy, K=args.num_sheets, d_min=d_min, d_max=None, seed_t=0)
-            d_max_use = infer_pair_d_max(seed_r, base_d_max=d_max_base)
+        if args.adaptive_void_dmax or use_curv:
+            seed_r = auto_seed_sheets(energy, K=args.num_sheets, d_min=d_min, d_max=None if args.adaptive_void_dmax else d_max_base, seed_t=0)
+            if args.adaptive_void_dmax:
+                d_max_use = infer_pair_d_max(seed_r, base_d_max=d_max_base)
+        guide_kzt = None
+        trend_zt = None
+        if use_curv and seed_r is not None:
+            slope_3d = estimate_slope_field_3d(ct_cyl, energy_ztr=energy)
+            guide_kzt = integrate_wrap_characteristics(slope_3d, seed_r, d_min=d_min, d_max=d_max_use, seed_t=0)
+        elif args.trend_anchor_weight > 0.0:
+            trend_zt = estimate_macro_trend(ct_cyl)
 
         r_sol = solve_multilayer_3d(
             energy,
@@ -131,7 +146,8 @@ def _cmd_solve(args: argparse.Namespace) -> None:
             lam_z=args.lam_z,
             lam_coh=args.lam_coh,
             trend_zt=trend_zt,
-            trend_anchor_weight=args.trend_anchor_weight,
+            trend_anchor_weight=args.trend_anchor_weight if guide_kzt is None else 0.0,
+            guide_kzt=guide_kzt,
             backend=args.backend,
         )
 
@@ -220,7 +236,14 @@ def _cmd_repair(args: argparse.Namespace) -> None:
             col[~np.isfinite(col)] = med
 
     d_max_use = infer_pair_d_max(seed_r, base_d_max=d_max_base) if args.adaptive_void_dmax else d_max_base
-    trend_zt = estimate_macro_trend(ct_cyl) if args.trend_anchor_weight > 0.0 else None
+    use_curv = not getattr(args, "no_curvilinear", False)
+    guide_kzt = None
+    trend_zt = None
+    if use_curv:
+        slope_3d = estimate_slope_field_3d(ct_cyl, energy_ztr=energy)
+        guide_kzt = integrate_wrap_characteristics(slope_3d, seed_r, d_min=d_min, d_max=d_max_use, seed_t=0)
+    elif args.trend_anchor_weight > 0.0:
+        trend_zt = estimate_macro_trend(ct_cyl)
 
     r_rep = solve_multilayer_3d(
         energy,
@@ -231,7 +254,8 @@ def _cmd_repair(args: argparse.Namespace) -> None:
         soft_anchors_kzt=anchors,
         soft_anchor_weight=args.anchor_weight,
         trend_zt=trend_zt,
-        trend_anchor_weight=args.trend_anchor_weight,
+        trend_anchor_weight=args.trend_anchor_weight if guide_kzt is None else 0.0,
+        guide_kzt=guide_kzt,
         backend=args.backend,
     )
     valid_mask_kzt = (
@@ -290,7 +314,8 @@ def main(argv=None) -> None:
     p_solve.add_argument("--d-min", type=int, default=None)
     p_solve.add_argument("--d-max", type=int, default=None)
     p_solve.add_argument("--adaptive-void-dmax", action="store_true", help="Automatically widen per-pair d_max across wide seed voids.")
-    p_solve.add_argument("--trend-anchor-weight", type=float, default=0.0, help="Blind CT-only TLS-trend adherence prior weight.")
+    p_solve.add_argument("--trend-anchor-weight", type=float, default=0.0, help="Blind CT-only TLS-trend adherence prior weight (when --no-curvilinear is set).")
+    p_solve.add_argument("--no-curvilinear", action="store_true", help="Disable fused 3D TLS curvilinear characteristic frame and fall back to 1D trend.")
     p_solve.add_argument("--backend", default="auto", choices=["auto", "maxflow", "scipy"])
     p_solve.add_argument("--tile-z", type=int, default=0, help="Enable constant-memory axial streaming solver with given tile size (e.g. 128).")
     p_solve.add_argument("--overlap-z", type=int, default=16, help="Axial overlap slices between streaming tiles.")
@@ -327,6 +352,7 @@ def main(argv=None) -> None:
     p_rep.add_argument("--d-max", type=int, default=None)
     p_rep.add_argument("--adaptive-void-dmax", action="store_true")
     p_rep.add_argument("--trend-anchor-weight", type=float, default=0.0)
+    p_rep.add_argument("--no-curvilinear", action="store_true")
     p_rep.add_argument("--backend", default="auto", choices=["auto", "maxflow", "scipy"])
     p_rep.add_argument("--no-align-ct-lag", action="store_true")
     p_rep.add_argument("--detect-tears", action="store_true")

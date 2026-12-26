@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sheetlock"
-version = "0.6.0"
+version = "0.7.0"
 description = "Coupled multi-sheet optimal-surface unwrapper and merger/hole repair solver for Herculaneum papyrus scrolls (Vesuvius Challenge)"
 readme = "README.md"
 license = { text = "MIT" }

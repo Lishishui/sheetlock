@@ -21,7 +21,12 @@ from pathlib import Path
 import numpy as np
 
 from sheetlock.cylindrical import CylindricalFrame
-from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_sheet_spacing
+from sheetlock.energy import (
+    build_sheet_energy,
+    estimate_sheet_spacing,
+    estimate_slope_field_3d,
+    integrate_wrap_characteristics,
+)
 from sheetlock.io_s3 import (
     S3ZarrVolume,
     download_tifxyz,
@@ -84,7 +89,8 @@ def main() -> None:
     d_max = infer_pair_d_max(seed_r, base_d_max=d_max_base)
 
     energy = build_sheet_energy(ct_cyl, m7_cyl, w_surf=1.0, w_ct=0.35, align_ct_lag=True)
-    trend_zt = estimate_macro_trend(ct_cyl)
+    slope_3d = estimate_slope_field_3d(ct_cyl, energy_ztr=energy)
+    guide_kzt = integrate_wrap_characteristics(slope_3d, seed_r, d_min=d_min, d_max=d_max, seed_t=0)
     r_rep = solve_multilayer_3d(
         energy,
         K=len(meshes),
@@ -93,8 +99,7 @@ def main() -> None:
         seed_r_kz=seed_r,
         soft_anchors_kzt=anchors,
         soft_anchor_weight=0.35,
-        trend_zt=trend_zt,
-        trend_anchor_weight=0.0,
+        guide_kzt=guide_kzt,
         backend="auto",
     )
 

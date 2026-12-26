@@ -263,6 +263,7 @@ def _solve_mincut_graph(
     delta_z: int = 0,
     lam_z: float = 0.0,
     anchor_kst: Optional[np.ndarray] = None,
+    smooth_ref_kst: Optional[np.ndarray] = None,
     cost_scale: int = 256,
     backend: str = "auto",
 ) -> np.ndarray:
@@ -271,6 +272,10 @@ def _solve_mincut_graph(
     If `anchor_kst` is provided (shape `(K, Nz, Nt)` of integers), node `(k, z, t, b)`
     corresponds to global radius `r = anchor_kst[k, z, t] + b`.
     When `anchor_kst` is None, node `(k, z, t, b)` corresponds to `r = b`.
+    When `smooth_ref_kst` is provided (shape `(K, Nz, Nt)` of integers), intra-surface
+    Lipschitz & L1 smoothness act on the curvilinear residual `r - smooth_ref_kst`,
+    while inter-surface separation (`d_min <= r_{k+1} - r_k <= d_max`) still acts on
+    exact global radius `r`.
 
     Returns integer global radial indices of shape `(K, Nz, Nt)`.
     """
@@ -285,6 +290,14 @@ def _solve_mincut_graph(
         anchor = np.asarray(anchor_kst, dtype=np.int32)
         if anchor.shape != (K, Nz, Nt):
             raise ValueError(f"anchor shape {anchor.shape} != {(K, Nz, Nt)}")
+
+    if smooth_ref_kst is None:
+        eff_anc = anchor
+    else:
+        sref = np.asarray(smooth_ref_kst, dtype=np.int32)
+        if sref.shape != (K, Nz, Nt):
+            raise ValueError(f"smooth_ref_kst shape {sref.shape} != {(K, Nz, Nt)}")
+        eff_anc = anchor - sref
 
     s_node = n_vars
     t_node = n_vars + 1
@@ -422,12 +435,12 @@ def _solve_mincut_graph(
 
     col_id0 = (((np.arange(K)[:, None, None] * Nz + np.arange(Nz)[None, :, None]) * Nt + np.arange(Nt)[None, None, :]) * Nb).astype(np.int32)
 
-    # 3. Intra-surface theta neighbors: hard Lipschitz + L1 smoothness
+    # 3. Intra-surface theta neighbors: hard Lipschitz + L1 smoothness (global or curvilinear residual)
     if Nt > 1:
         id_l = col_id0[:, :, :-1]
         id_r = col_id0[:, :, 1:]
-        anc_l = anchor[:, :, :-1]
-        anc_r = anchor[:, :, 1:]
+        anc_l = eff_anc[:, :, :-1]
+        anc_r = eff_anc[:, :, 1:]
         if delta_t is not None and delta_t >= 0:
             # h_r >= h_l - delta_t  and  h_l >= h_r - delta_t
             add_lower_bound_constraint(id_l, id_r, anc_l - anc_r - int(delta_t))
@@ -439,8 +452,8 @@ def _solve_mincut_graph(
     if Nz > 1:
         id_a = col_id0[:, :-1, :]
         id_b = col_id0[:, 1:, :]
-        anc_a = anchor[:, :-1, :]
-        anc_b = anchor[:, 1:, :]
+        anc_a = eff_anc[:, :-1, :]
+        anc_b = eff_anc[:, 1:, :]
         if delta_z is not None and delta_z > 0:
             add_lower_bound_constraint(id_a, id_b, anc_a - anc_b - int(delta_z))
             add_lower_bound_constraint(id_b, id_a, anc_b - anc_a - int(delta_z))
@@ -808,6 +821,10 @@ def solve_multilayer_3d(
     trend_zt: Optional[np.ndarray] = None,
     trend_anchor_weight: float = 0.0,
     detrend_pad: int = 12,
+    guide_kzt: Optional[np.ndarray] = None,
+    guide_band: int = 18,
+    guide_anchor_weight: float = 0.01,
+    guide_quad_weight: float = 0.0025,
     z_pin_slices: Optional[Dict[int, np.ndarray]] = None,
     z_pin_weight: float = 12.0,
     z_pin_weights_map: Optional[Dict[int, np.ndarray]] = None,
@@ -867,6 +884,263 @@ def solve_multilayer_3d(
                 if wm.shape != (K, Nt):
                     raise ValueError(f"z_pin_weights_map[{zi}] shape {wm.shape} != {(K, Nt)}")
                 z_pin_wmap[zi] = np.clip(wm, 0.0, 1.0)
+
+    # Curvilinear characteristic-frame path (v0.7.0): full radial resolution (cr=1)
+    # around per-wrap characteristic guides with residual intra-surface smoothness
+    # and exact global inter-surface separation constraints.
+    if guide_kzt is not None:
+        guide_arr = np.asarray(guide_kzt, dtype=np.float64)
+        if guide_arr.shape != (K, Nz, Nt):
+            raise ValueError(f"guide_kzt shape {guide_arr.shape} != {(K, Nz, Nt)}")
+        g_int = np.rint(guide_arr).astype(np.int32)
+        base_cost_f32 = (-energy_raw).astype(np.float32, copy=False)
+        all_seeds_raw: Dict[int, np.ndarray] = {int(seed_t): seed_r_raw}
+        all_seeds_raw.update(extra_raw)
+
+        B_c = max(2, int(guide_band))
+        Nb = 2 * B_c + 1
+        offs = np.arange(-B_c, B_c + 1, dtype=np.int32)[None, None, None, :]
+        r_full = g_int[:, :, :, None] + offs
+        valid_r = (r_full >= 0) & (r_full < Nr_raw)
+        zz4 = np.arange(Nz, dtype=np.int32)[None, :, None, None]
+        tt4 = np.arange(Nt, dtype=np.int32)[None, None, :, None]
+        c_warped = np.where(valid_r, base_cost_f32[zz4, tt4, np.clip(r_full, 0, Nr_raw - 1)], np.float32(1.0))
+
+        cz = max(1, min(coarse_z_step, Nz))
+        ct = max(1, min(coarse_t_step, Nt))
+
+        def _gidx(length: int, step: int) -> np.ndarray:
+            idx = np.arange(0, length, step)
+            if length > 1 and idx[-1] != length - 1:
+                idx = np.append(idx, length - 1)
+            return idx
+
+        z_idx_c = _gidx(Nz, cz)
+        t_idx_c = _gidx(Nt, ct)
+        while K * z_idx_c.size * t_idx_c.size * Nb > max_coarse_nodes:
+            if ct < 8 and Nt > 16:
+                ct = min(8, ct * 2)
+            elif cz < 8 and Nz > 16:
+                cz = min(8, cz * 2)
+            else:
+                break
+            z_idx_c = _gidx(Nz, cz)
+            t_idx_c = _gidx(Nt, ct)
+
+        nzc, ntc = z_idx_c.size, t_idx_c.size
+        z_bounds = np.clip(np.rint(0.5 * (np.r_[z_idx_c[0], z_idx_c[:-1]] + z_idx_c)).astype(int), 0, Nz - 1)
+        z_ends = np.r_[z_bounds[1:], Nz]
+        t_bounds = np.clip(np.rint(0.5 * (np.r_[t_idx_c[0], t_idx_c[:-1]] + t_idx_c)).astype(int), 0, Nt - 1)
+        t_ends = np.r_[t_bounds[1:], Nt]
+
+        cost_c = np.empty((K, nzc, ntc, Nb), dtype=np.float64)
+        g_c = g_int[:, z_idx_c[:, None], t_idx_c[None, :]]
+        anc_c = g_c - B_c
+        for j in range(nzc):
+            zs_b, ze_b = int(z_bounds[j]), max(int(z_bounds[j]) + 1, int(z_ends[j]))
+            for i in range(ntc):
+                ts_b, te_b = int(t_bounds[i]), max(int(t_bounds[i]) + 1, int(t_ends[i]))
+                cost_c[:, j, i, :] = c_warped[:, zs_b:ze_b, ts_b:te_b, :].mean(axis=(1, 2), dtype=np.float64)
+        del c_warped, r_full, valid_r
+
+        r_c_vals = anc_c[:, :, :, None] + np.arange(Nb, dtype=np.int32)[None, None, None, :]
+        for tc, sr_arr in all_seeds_raw.items():
+            ti_c = int(np.argmin(np.abs(t_idx_c - tc)))
+            for j, z_real in enumerate(z_idx_c):
+                cost_c[:, j, ti_c, :] += float(seed_weight) * np.abs(r_c_vals[:, j, ti_c, :] - sr_arr[:, z_real, None])
+
+        if soft_anchors_kzt is not None and float(soft_anchor_weight) > 0.0:
+            sa_c = soft_anchors_kzt[:, z_idx_c[:, None], t_idx_c[None, :]]
+            fin_sa = np.isfinite(sa_c)
+            if np.any(fin_sa):
+                cost_c[fin_sa] += float(soft_anchor_weight) * np.abs(
+                    r_c_vals[fin_sa] - sa_c[fin_sa, None]
+                )
+
+        if z_pin_raw and float(z_pin_weight) > 0.0:
+            for zi, z_arr in z_pin_raw.items():
+                j_c = int(np.argmin(np.abs(z_idx_c - zi)))
+                wm = z_pin_wmap.get(zi)
+                w_col = (
+                    float(z_pin_weight) * wm[:, t_idx_c, None]
+                    if wm is not None
+                    else float(z_pin_weight)
+                )
+                cost_c[:, j_c, :, :] += w_col * np.abs(r_c_vals[:, j_c, :, :] - z_arr[:, t_idx_c, None])
+
+        diff_g = np.abs(r_c_vals - guide_arr[:, z_idx_c[:, None], t_idx_c[None, :], None])
+        if float(guide_anchor_weight) > 0.0:
+            cost_c += float(guide_anchor_weight) * diff_g
+        if float(guide_quad_weight) > 0.0:
+            cost_c += float(guide_quad_weight) * (diff_g * diff_g)
+
+        lam_t_c = float(lam_theta) / float(ct)
+        lam_z_c = float(lam_z) / float(cz)
+        coarse_dt = max(2, ct)
+        coarse_dz = max(2, cz)
+
+        if couple_inter_sheet and K > 1:
+            r_coarse = _solve_mincut_graph(
+                cost_c,
+                d_min=d_min_arr,
+                d_max=d_max_arr,
+                delta_t=coarse_dt,
+                lam_t=lam_t_c,
+                delta_z=coarse_dz,
+                lam_z=lam_z_c,
+                anchor_kst=anc_c,
+                smooth_ref_kst=g_c,
+                backend=backend,
+            ).astype(np.float64)
+        else:
+            r_coarse = np.empty((K, nzc, ntc), dtype=np.float64)
+            for k in range(K):
+                r_coarse[k] = _solve_mincut_graph(
+                    cost_c[k : k + 1],
+                    d_min=1,
+                    d_max=None,
+                    delta_t=coarse_dt,
+                    lam_t=lam_t_c,
+                    delta_z=coarse_dz,
+                    lam_z=lam_z_c,
+                    anchor_kst=anc_c[k : k + 1],
+                    smooth_ref_kst=g_c[k : k + 1],
+                    backend=backend,
+                )[0].astype(np.float64)
+
+        u_coarse = r_coarse - guide_arr[:, z_idx_c[:, None], t_idx_c[None, :]]
+        z_norm = np.interp(np.arange(Nz), z_idx_c, np.arange(nzc))
+        t_norm = np.interp(np.arange(Nt), t_idx_c, np.arange(ntc))
+        ZG, TG = np.meshgrid(z_norm, t_norm, indexing="ij")
+        r_up = np.empty((K, Nz, Nt), dtype=np.float64)
+        for k in range(K):
+            r_up[k] = guide_arr[k] + map_coordinates(u_coarse[k], np.stack([ZG, TG], axis=0), order=1, mode="nearest")
+        r_up = np.clip(r_up, 0.0, float(Nr_raw - 1))
+
+        # Stage 1b: Full-resolution overlapping 3D z-slabs with residual smoothness
+        base_cost = base_cost_f32.astype(np.float64)
+        r_disc = np.empty((K, Nz, Nt), dtype=np.float64)
+        B = int(narrow_band)
+        Nb1 = 2 * B + 1
+        offsets1 = np.arange(Nb1, dtype=np.int32)[None, None, None, :]
+        t_idx_4d = np.arange(Nt, dtype=np.int32)[None, None, :, None]
+
+        sz = max(1, min(int(slab_z), Nz))
+        if sz > 1:
+            while sz > 2 and K * sz * Nt * Nb1 > 75_000:
+                sz -= 1
+        step_z = max(1, sz - 1) if sz > 1 else 1
+        dz_slab = max(1, int(delta_z)) if sz > 1 else 0
+        slab_starts = list(range(0, max(1, Nz - 1), step_z)) if Nz > 1 else [0]
+        if Nz > 1 and slab_starts[-1] + sz < Nz:
+            slab_starts.append(Nz - sz)
+
+        for s_idx, zs in enumerate(slab_starts):
+            ze = min(Nz, zs + sz)
+            zlen = ze - zs
+            anc_center = np.rint(r_up[:, zs:ze, :]).astype(np.int32)
+            if couple_inter_sheet and K > 1:
+                anc_center = np.rint(
+                    project_separated_sheets(anc_center.astype(np.float64), d_min=d_min_arr)
+                ).astype(np.int32)
+            anc_start = anc_center - B
+            r_idx = anc_start[:, :, :, None] + offsets1
+            valid_1b = (r_idx >= 0) & (r_idx < Nr_raw)
+            z_local = np.arange(zs, ze, dtype=np.int32)[None, :, None, None]
+            sub_cost = np.where(valid_1b, base_cost[z_local, t_idx_4d, np.clip(r_idx, 0, Nr_raw - 1)], 1.0)
+            sub_cost = sub_cost + 0.04 * np.abs(r_idx.astype(np.float64) - r_up[:, zs:ze, :, None])
+
+            if s_idx > 0:
+                prev_slice = r_disc[:, zs, :]
+                sub_cost[:, 0, :, :] += float(seed_weight) * np.abs(
+                    r_idx[:, 0, :, :].astype(np.float64) - prev_slice[:, :, None]
+                )
+            for tc, sr_arr in all_seeds_raw.items():
+                sub_cost[:, :, tc, :] += float(seed_weight) * np.abs(
+                    r_idx[:, :, tc, :].astype(np.float64) - sr_arr[:, zs:ze, None]
+                )
+            if soft_anchors_kzt is not None and float(soft_anchor_weight) > 0.0:
+                sa_s = soft_anchors_kzt[:, zs:ze, :]
+                fin_s = np.isfinite(sa_s)
+                if np.any(fin_s):
+                    sub_cost[fin_s] += float(soft_anchor_weight) * np.abs(
+                        r_idx[fin_s].astype(np.float64) - sa_s[fin_s, None]
+                    )
+            if z_pin_raw and float(z_pin_weight) > 0.0:
+                for zi, z_arr in z_pin_raw.items():
+                    if zs <= zi < ze:
+                        j_loc = zi - zs
+                        wm = z_pin_wmap.get(zi)
+                        w_col = (
+                            float(z_pin_weight) * wm[:, :, None]
+                            if wm is not None
+                            else float(z_pin_weight)
+                        )
+                        sub_cost[:, j_loc, :, :] += w_col * np.abs(
+                            r_idx[:, j_loc, :, :].astype(np.float64) - z_arr[:, :, None]
+                        )
+
+            dg_s = np.abs(r_idx.astype(np.float64) - guide_arr[:, zs:ze, :, None])
+            if float(guide_anchor_weight) > 0.0:
+                sub_cost += float(guide_anchor_weight) * dg_s
+            if float(guide_quad_weight) > 0.0:
+                sub_cost += float(guide_quad_weight) * (dg_s * dg_s)
+
+            if couple_inter_sheet and K > 1:
+                sol_slab = _solve_mincut_graph(
+                    sub_cost,
+                    d_min=d_min_arr,
+                    d_max=d_max_arr,
+                    delta_t=delta_theta,
+                    lam_t=lam_theta,
+                    delta_z=dz_slab,
+                    lam_z=lam_z,
+                    anchor_kst=anc_start,
+                    smooth_ref_kst=g_int[:, zs:ze, :],
+                    backend=backend,
+                )
+            else:
+                sol_slab = np.empty((K, zlen, Nt), dtype=np.int32)
+                for k in range(K):
+                    sol_slab[k] = _solve_mincut_graph(
+                        sub_cost[k : k + 1],
+                        d_min=1,
+                        d_max=None,
+                        delta_t=delta_theta,
+                        lam_t=lam_theta,
+                        delta_z=dz_slab,
+                        lam_z=lam_z,
+                        anchor_kst=anc_start[k : k + 1],
+                        smooth_ref_kst=g_int[k : k + 1, zs:ze, :],
+                        backend=backend,
+                    )[0]
+            r_disc[:, zs:ze, :] = np.clip(sol_slab.astype(np.float64), 0.0, float(Nr_raw - 1))
+
+        r_final = refine_subvoxel_coupled(
+            energy_ztr=energy_raw,
+            r_init_kzt=r_disc,
+            d_min=d_min_arr.astype(np.float64),
+            d_max=d_max_arr.astype(np.float64) if d_max_arr is not None else None,
+            n_iters=refine_iters,
+            lam_t=lam_theta,
+            lam_z=lam_z,
+            lam_coh=lam_coh,
+            seed_r_kz=seed_r_raw,
+            seed_t=seed_t,
+            seed_weight=min(seed_weight, 2.0),
+            extra_seeds=extra_raw if extra_raw else None,
+            z_pin_slices=z_pin_raw if z_pin_raw else None,
+            z_pin_weight=min(float(z_pin_weight), 4.0) if z_pin_raw else 0.0,
+            z_pin_weights_map=z_pin_wmap if z_pin_wmap else None,
+            couple_inter_sheet=couple_inter_sheet,
+        )
+        if couple_inter_sheet and K > 1:
+            gaps = np.diff(r_final, axis=0)
+            viol = gaps < d_min_arr[:, None, None] - 1e-4
+            if np.any(viol):
+                min_gap = float(np.min(gaps - d_min_arr[:, None, None]))
+                raise AssertionError(f"Separation invariant violated: worst margin={min_gap:.4f} vx")
+        return r_final
 
     # Optional detrending by macroscopic CT structure-tensor scroll curvature
     shift_zt: Optional[np.ndarray] = None
@@ -1370,6 +1644,11 @@ def solve_tiled_z_3d(
     shear_gate_lo: float = 35.0,
     shear_gate_hi: float = 60.0,
     confidence_seam_pins: bool = True,
+    use_curvilinear_guide: bool = True,
+    radial_pool_sigma: float = 24.0,
+    guide_band: int = 18,
+    guide_anchor_weight: float = 0.01,
+    guide_quad_weight: float = 0.0025,
     backend: str = "auto",
     collect_gc: bool = True,
     resample_pad: int = 8,
@@ -1388,7 +1667,13 @@ def solve_tiled_z_3d(
     import time
 
     from sheetlock.cylindrical import CylindricalFrame
-    from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_radial_shear
+    from sheetlock.energy import (
+        build_sheet_energy,
+        estimate_macro_trend,
+        estimate_radial_shear,
+        estimate_slope_field_3d,
+        integrate_wrap_characteristics,
+    )
 
     t_start = time.perf_counter()
     Nz, Nt, Nr = frame.shape
@@ -1489,11 +1774,37 @@ def solve_tiled_z_3d(
         tile_shears.append(round(shear_p95, 2))
         tile_eff_tws.append(round(eff_tw, 4))
 
-        # Always compute trend_zt when detrending helps (even when eff_tw decays to 0 on pinches)
-        trend_zt = estimate_macro_trend(ct_cyl) if (float(trend_anchor_weight) > 0.0 or s_frac > 0.0) else None
-
         s_tile = seed_r_kz[:, zs:ze] if seed_r_kz is not None else None
         ex_tile = {tc: arr[:, zs:ze] for tc, arr in extra_seeds.items()} if extra_seeds else None
+
+        trend_zt = None
+        slope_3d = None
+        guide_kzt = None
+        if use_curvilinear_guide:
+            if s_tile is None:
+                s_dmin = int(np.min(d_min_arr)) if d_min_arr.size else 1
+                s_dmax = int(np.max(d_max_arr)) if d_max_arr is not None and d_max_arr.size else None
+                s_tile_use = auto_seed_sheets(energy, K=K, d_min=s_dmin, d_max=s_dmax, seed_t=seed_t)
+            else:
+                s_tile_use = s_tile
+            slope_3d = estimate_slope_field_3d(ct_cyl, energy_ztr=energy, radial_pool_sigma=radial_pool_sigma)
+            guide_kzt = integrate_wrap_characteristics(
+                slope_3d,
+                s_tile_use,
+                d_min=d_min_arr,
+                d_max=d_max_arr,
+                seed_t=seed_t,
+                extra_seeds=ex_tile,
+            )
+            eff_lam_t = float(lam_theta)
+            eff_lam_z = float(lam_z)
+            eff_dt = int(delta_theta)
+            eff_dz = int(delta_z)
+            eff_tw_use = 0.0
+        else:
+            # Always compute trend_zt when detrending helps (even when eff_tw decays to 0 on pinches)
+            trend_zt = estimate_macro_trend(ct_cyl) if (float(trend_anchor_weight) > 0.0 or s_frac > 0.0) else None
+            eff_tw_use = eff_tw
 
         z_pins: Optional[Dict[int, np.ndarray]] = None
         z_pin_wmap: Optional[Dict[int, np.ndarray]] = None
@@ -1530,8 +1841,12 @@ def solve_tiled_z_3d(
             lam_coh=lam_coh,
             refine_iters=refine_iters,
             trend_zt=trend_zt,
-            trend_anchor_weight=eff_tw,
+            trend_anchor_weight=eff_tw_use,
             detrend_pad=eff_pad,
+            guide_kzt=guide_kzt,
+            guide_band=guide_band,
+            guide_anchor_weight=guide_anchor_weight,
+            guide_quad_weight=guide_quad_weight,
             z_pin_slices=z_pins,
             z_pin_weight=z_pin_weight,
             z_pin_weights_map=z_pin_wmap,
@@ -1560,7 +1875,7 @@ def solve_tiled_z_3d(
         if ws_now > 0.0:
             tile_ws_list.append(round(ws_now, 1))
 
-        del ct_cyl, surf_cyl, energy, trend_zt, r_tile
+        del ct_cyl, surf_cyl, energy, trend_zt, slope_3d, guide_kzt, r_tile
         if collect_gc:
             gc.collect()
 
@@ -1591,5 +1906,6 @@ def solve_tiled_z_3d(
         "tile_shear_p95_vx": tile_shears,
         "tile_eff_trend_w": tile_eff_tws,
         "confidence_seam_pins": bool(confidence_seam_pins),
+        "curvilinear_guide": bool(use_curvilinear_guide),
     }
     return r_full, stats

@@ -24,7 +24,13 @@ from scipy.ndimage import map_coordinates
 
 from sheetlock.baselines import solve_greedy_ridge, solve_independent_optimal
 from sheetlock.cylindrical import CylindricalFrame
-from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_sheet_spacing
+from sheetlock.energy import (
+    build_sheet_energy,
+    estimate_macro_trend,
+    estimate_sheet_spacing,
+    estimate_slope_field_3d,
+    integrate_wrap_characteristics,
+)
 from sheetlock.ink_eval import (
     compute_ink_metrics,
     load_ink_9um_model,
@@ -254,6 +260,8 @@ def run_pherc0139_region(
     energy = build_sheet_energy(ct_cyl, m7_cyl, w_surf=1.0, w_ct=0.35)
     trend_zt = estimate_macro_trend(ct_cyl)
     seed_r = fill_seed_nans(gt_kzt[:, :, 0], auto_seed_sheets(energy, K, d_min, d_max)[:, 0])
+    slope_3d = estimate_slope_field_3d(ct_cyl, energy_ztr=energy)
+    guide_kzt = integrate_wrap_characteristics(slope_3d, seed_r, d_min=d_min, d_max=d_max, seed_t=0)
 
     # Diagnostic: compare CT-only macro trend vs GT mean radial drift
     gt_drift = np.nanmean(gt_kzt - gt_kzt[:, :, :1], axis=(0, 1))
@@ -263,7 +271,7 @@ def run_pherc0139_region(
     trend_end_err = float(abs(tr_mid[-1] - gt_drift[-1])) if np.isfinite(gt_drift[-1]) else float("nan")
     print(f"  CT-only macro trend: corr={trend_corr:.3f}, GT end drift={gt_drift[-1]:+.1f} vx vs CT trend={tr_mid[-1]:+.1f} vx (err={trend_end_err:.1f} vx)")
 
-    # Run all 3 solvers with identical seeds & smoothness hyperparameters
+    # Run all 3 solvers with identical seeds, curvilinear guide & smoothness hyperparameters
     t0 = time.perf_counter()
     sol_greedy = solve_greedy_ridge(energy, seed_r, seed_t=0, delta_theta=2)
     t_greedy = time.perf_counter() - t0
@@ -271,7 +279,7 @@ def run_pherc0139_region(
     t0 = time.perf_counter()
     sol_indep = solve_independent_optimal(
         energy, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
+        guide_kzt=guide_kzt, backend="auto",
     )
     t_indep = time.perf_counter() - t0
 
@@ -279,7 +287,7 @@ def run_pherc0139_region(
     sol_sl = solve_multilayer_3d(
         energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
+        guide_kzt=guide_kzt, backend="auto",
     )
     t_sl = time.perf_counter() - t0
 
@@ -290,10 +298,10 @@ def run_pherc0139_region(
             solve_multilayer_3d(
                 energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
                 delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
-                trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend=be,
+                guide_kzt=guide_kzt, backend=be,
             )
             backend_timings[f"{be}_s"] = round(time.perf_counter() - tb, 2)
-        print(f"  Backend timings (v0.4.0 vs v0.3.0 40.29s): {backend_timings}")
+        print(f"  Backend timings (v0.7.0 vs v0.3.0 40.29s): {backend_timings}")
 
     assert int(np.sum(np.diff(sol_sl, axis=0) < 0.5)) == 0, "sheetlock crossing invariant failed!"
 
@@ -379,27 +387,29 @@ def run_hole_bridging_stress_test(r1_art: dict) -> dict:
     e_m7_only = build_sheet_energy(ct_cyl, m7_masked, w_surf=1.0, w_ct=0.0)
     e_fused_no_lag = build_sheet_energy(ct_cyl, m7_masked, w_surf=1.0, w_ct=0.45, align_ct_lag=False)
     e_fused = build_sheet_energy(ct_cyl, m7_masked, w_surf=1.0, w_ct=0.45, align_ct_lag=True)
-    trend_zt = r1_art["trend_zt"]
+    g_m7only = integrate_wrap_characteristics(estimate_slope_field_3d(ct_cyl, energy_ztr=e_m7_only), seed_r, d_min=d_min, d_max=d_max, seed_t=0)
+    g_nolag = integrate_wrap_characteristics(estimate_slope_field_3d(ct_cyl, energy_ztr=e_fused_no_lag), seed_r, d_min=d_min, d_max=d_max, seed_t=0)
+    g_fused = integrate_wrap_characteristics(estimate_slope_field_3d(ct_cyl, energy_ztr=e_fused), seed_r, d_min=d_min, d_max=d_max, seed_t=0)
 
     g_hole = solve_greedy_ridge(e_m7_only, seed_r, seed_t=0, delta_theta=2)
     i_hole = solve_independent_optimal(
         e_m7_only, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g_m7only,
     )
     sl_m7only = solve_multilayer_3d(
         e_m7_only, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g_m7only,
     )
     sl_fused_nolag = solve_multilayer_3d(
         e_fused_no_lag, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g_nolag,
     )
     sl_fused = solve_multilayer_3d(
         e_fused, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g_fused,
     )
 
     assert int(np.sum(np.diff(sl_fused, axis=0) < 0.5)) == 0
@@ -489,10 +499,13 @@ def run_pherc0211_first_letters() -> dict:
     d_max_pair = infer_pair_d_max(seeds, base_d_max=d_max)
     print(f"  Centered K={K} wraps on crop1711 (d_est={d_est:.1f}, base=[{d_min},{d_max}], pair d_max={d_max_pair.tolist()}), seed r_idx at t=0: {np.round(seeds[:, 0], 1).tolist()}, CT trend end={trend_zt[trend_zt.shape[0]//2,-1]:+.1f} vx")
 
-    # Run greedy, independent, and sheetlock from identical seeds
+    # Run greedy, independent, and sheetlock from identical seeds & curvilinear guide
+    guide_211 = integrate_wrap_characteristics(
+        estimate_slope_field_3d(ct_cyl, energy_ztr=energy), seeds, d_min=d_min, d_max=d_max_pair, seed_t=0
+    )
     sol_g = solve_greedy_ridge(energy, seeds, seed_t=0, delta_theta=2)
-    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
-    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max_pair, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
+    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, guide_kzt=guide_211, backend="auto")
+    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max_pair, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, guide_kzt=guide_211, backend="auto")
     assert int(np.sum(np.diff(sol_s, axis=0) < 0.5)) == 0
 
     def single_err(pred_k, gt_surf):
@@ -624,9 +637,12 @@ def run_pherc0332_cross_scroll() -> dict:
     seeds = auto_seed_sheets(energy[:, :, : ct_cyl.shape[2] - 8], K=K, d_min=d_min, d_max=d_max, seed_t=0)
     print(f"  PHerc0332 CT trend end={trend_zt[trend_zt.shape[0]//2,-1]:+.1f} vx, auto-seeds={np.round(seeds[:,0],1).tolist()}")
 
+    guide_332 = integrate_wrap_characteristics(
+        estimate_slope_field_3d(ct_cyl, energy_ztr=energy), seeds, d_min=d_min, d_max=d_max, seed_t=0
+    )
     sol_g = solve_greedy_ridge(energy, seeds, seed_t=0, delta_theta=2)
-    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt)
-    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, trend_zt=trend_zt)
+    sol_i = solve_independent_optimal(energy, seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, guide_kzt=guide_332)
+    sol_s = solve_multilayer_3d(energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seeds, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35, guide_kzt=guide_332)
     assert int(np.sum(np.diff(sol_s, axis=0) < 0.5)) == 0
 
     def unsup_stats(sol):
@@ -727,8 +743,10 @@ def run_large_scale_256sl_and_ink_recovery(
     d_max = max(d_max_e, int(np.ceil(np.percentile(gt_fin_gaps, 98))) + 4)
 
     energy = build_sheet_energy(ct_cyl, m7_cyl, w_surf=1.0, w_ct=0.35)
-    trend_zt = estimate_macro_trend(ct_cyl)
     seed_r = fill_seed_nans(gt_kzt[:, :, 0], auto_seed_sheets(energy, K, d_min, d_max)[:, 0])
+    guide_256 = integrate_wrap_characteristics(
+        estimate_slope_field_3d(ct_cyl, energy_ztr=energy), seed_r, d_min=d_min, d_max=d_max, seed_t=0
+    )
 
     t0 = time.perf_counter()
     sol_g = solve_greedy_ridge(energy, seed_r, seed_t=0, delta_theta=2)
@@ -736,14 +754,14 @@ def run_large_scale_256sl_and_ink_recovery(
     t0 = time.perf_counter()
     sol_i = solve_independent_optimal(
         energy, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
+        guide_kzt=guide_256, backend="auto",
     )
     t_i = time.perf_counter() - t0
     t0 = time.perf_counter()
     sol_s = solve_multilayer_3d(
         energy, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto",
+        guide_kzt=guide_256, backend="auto",
     )
     t_s = time.perf_counter() - t0
     assert int(np.sum(np.diff(sol_s, axis=0) < 0.5)) == 0
@@ -791,7 +809,7 @@ def run_large_scale_256sl_and_ink_recovery(
     for col, (lbl, img) in enumerate([
         ("Flattened CT w028 (256 z): Ground Truth", flat_gt),
         (f"Independent min-cut ({scale_metrics['methods']['independent_optimal']['crossings']:,} cross, {scale_metrics['methods']['independent_optimal']['sheet_jump_rate_pct']:.1f}% jump)", flat_ind),
-        (f"sheetlock v0.4.0 (0 cross, {scale_metrics['methods']['sheetlock']['sheet_jump_rate_pct']:.1f}% jump)", flat_sl),
+        (f"sheetlock v0.7.0 (0 cross, {scale_metrics['methods']['sheetlock']['sheet_jump_rate_pct']:.1f}% jump)", flat_sl),
     ]):
         ax = fig.add_subplot(gs[0, col])
         ax.imshow(_norm_img(img), cmap="gray", aspect="auto")
@@ -808,13 +826,13 @@ def run_large_scale_256sl_and_ink_recovery(
     for k in range(K):
         ax_z.plot(zs_x, gt_kzt[k, :, 128], color="white", linestyle="--", linewidth=1.0, alpha=0.65)
         ax_z.plot(zs_x, sol_s[k, :, 128], color=palette[k % len(palette)], linewidth=1.55)
-    ax_z.set_title("Axial (z, r) cross-section at t = 128 — dashed white = GT,\nsolid = sheetlock v0.4.0 (0 crossings across all 256 slices)", loc="left", fontsize=10.0, fontweight="bold")
+    ax_z.set_title("Axial (z, r) cross-section at t = 128 — dashed white = GT,\nsolid = sheetlock v0.7.0 (0 crossings across all 256 slices)", loc="left", fontsize=10.0, fontweight="bold")
     ax_z.set_xlabel("z index (z = 5050..5306)")
     ax_z.set_ylabel("r (vx)")
 
     # Bottom-right: Runtime speedup chart
     ax_sp = fig.add_subplot(gs[1, 2])
-    labels = ["R1 48sl\nv0.3.0", "R1 48sl\nv0.4.0\n(auto)", "256sl\n(5.33×)\nv0.4.0"]
+    labels = ["R1 48sl\nv0.3.0", "R1 48sl\nv0.7.0\n(curv)", "256sl\n(5.33×)\nv0.7.0"]
     times = [40.29, r1_runtime_s, t_s]
     colors = ["#78909c", "#26a69a", "#00897b"]
     bars = ax_sp.bar(labels, times, color=colors, width=0.58, edgecolor="#222222", linewidth=0.8)
@@ -825,7 +843,7 @@ def run_large_scale_256sl_and_ink_recovery(
     ax_sp.set_ylim(0, max(times) * 1.22)
     ax_sp.grid(axis="y", linestyle=":", alpha=0.5)
 
-    fig.suptitle("PHerc. 0139 (9.362 µm) — Large-Scale 256-Slice Coupled Unwrapping & v0.4.0 Speedup", fontsize=13.5, fontweight="bold", y=0.985)
+    fig.suptitle("PHerc. 0139 (9.362 µm) — Large-Scale 256-Slice Coupled Unwrapping & v0.7.0 Curvilinear Frame", fontsize=13.5, fontweight="bold", y=0.985)
     fig.savefig(FIG_DIR / "fig7_large_scale_256slices.png", dpi=170, bbox_inches="tight")
     plt.close(fig)
 
@@ -907,11 +925,15 @@ def run_large_scale_256sl_and_ink_recovery(
     e_ctm7_nolag = build_sheet_energy(ct_cyl, m7_h, w_surf=1.0, w_ct=0.45, align_ct_lag=False)
     e_ctm7_lag = build_sheet_energy(ct_cyl, m7_h, w_surf=1.0, w_ct=0.45, align_ct_lag=True)
 
+    g256_m7 = integrate_wrap_characteristics(estimate_slope_field_3d(ct_cyl, energy_ztr=e_m7), seed_r, d_min=d_min, d_max=d_max, seed_t=0)
+    g256_nolag = integrate_wrap_characteristics(estimate_slope_field_3d(ct_cyl, energy_ztr=e_ctm7_nolag), seed_r, d_min=d_min, d_max=d_max, seed_t=0)
+    g256_lag = integrate_wrap_characteristics(estimate_slope_field_3d(ct_cyl, energy_ztr=e_ctm7_lag), seed_r, d_min=d_min, d_max=d_max, seed_t=0)
+
     g_h = solve_greedy_ridge(e_m7, seed_r, seed_t=0, delta_theta=2)
-    i_m7 = solve_independent_optimal(e_m7, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
-    i_ct = solve_independent_optimal(e_ctm7_lag, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
-    s_ct_nolag = solve_multilayer_3d(e_ctm7_nolag, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
-    s_ct = solve_multilayer_3d(e_ctm7_lag, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W, backend="auto")
+    i_m7 = solve_independent_optimal(e_m7, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, guide_kzt=g256_m7, backend="auto")
+    i_ct = solve_independent_optimal(e_ctm7_lag, seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, guide_kzt=g256_lag, backend="auto")
+    s_ct_nolag = solve_multilayer_3d(e_ctm7_nolag, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, guide_kzt=g256_nolag, backend="auto")
+    s_ct = solve_multilayer_3d(e_ctm7_lag, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_r, seed_t=0, delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45, guide_kzt=g256_lag, backend="auto")
     assert int(np.sum(np.diff(s_ct, axis=0) < 0.5)) == 0
 
     out_hw = (256, 480)
@@ -1115,18 +1137,21 @@ def run_pherc0139_two_sided_bridge(r1_art: dict) -> dict:
 
     # Intact real m7 + CT
     e_intact = build_sheet_energy(ct_cyl, m7_orig, w_surf=1.0, w_ct=0.35)
+    g2s_intact = integrate_wrap_characteristics(
+        estimate_slope_field_3d(ct_cyl, energy_ztr=e_intact), seed_l, d_min=d_min, d_max=d_max, seed_t=0, extra_seeds=extra
+    )
     t0 = time.perf_counter()
     ind_intact = solve_independent_optimal(
         e_intact, seed_l, seed_t=0, extra_seeds=extra,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g2s_intact,
     )
     t_ind = time.perf_counter() - t0
     t0 = time.perf_counter()
     sl_intact = solve_multilayer_3d(
         e_intact, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_l, seed_t=0, extra_seeds=extra,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g2s_intact,
     )
     t_sl = time.perf_counter() - t0
 
@@ -1140,16 +1165,19 @@ def run_pherc0139_two_sided_bridge(r1_art: dict) -> dict:
     hole_mask = np.zeros((K, Nz, Nt), dtype=bool)
     hole_mask[1:5, :, t0_h:t1_h] = True
     e_hole = build_sheet_energy(ct_cyl, m7_masked, w_surf=1.0, w_ct=0.45)
+    g2s_hole = integrate_wrap_characteristics(
+        estimate_slope_field_3d(ct_cyl, energy_ztr=e_hole), seed_l, d_min=d_min, d_max=d_max, seed_t=0, extra_seeds=extra
+    )
 
     ind_hole = solve_independent_optimal(
         e_hole, seed_l, seed_t=0, extra_seeds=extra,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g2s_hole,
     )
     sl_hole = solve_multilayer_3d(
         e_hole, K=K, d_min=d_min, d_max=d_max, seed_r_kz=seed_l, seed_t=0, extra_seeds=extra,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.45,
-        trend_zt=trend_zt, trend_anchor_weight=TREND_ANCHOR_W,
+        guide_kzt=g2s_hole,
     )
 
     assert int(np.sum(np.diff(sl_intact, axis=0) < 0.5)) == 0
@@ -1216,7 +1244,7 @@ def main() -> None:
     )
 
     results = {
-        "version": "0.6.0",
+        "version": "0.7.0",
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "benchmarks": {
             "pherc0139_r1": r1_met,

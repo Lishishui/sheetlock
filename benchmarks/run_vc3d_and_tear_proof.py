@@ -24,7 +24,12 @@ import numpy as np
 from PIL import Image
 
 from sheetlock.cylindrical import CylindricalFrame
-from sheetlock.energy import build_sheet_energy, estimate_macro_trend, estimate_sheet_spacing
+from sheetlock.energy import (
+    build_sheet_energy,
+    estimate_sheet_spacing,
+    estimate_slope_field_3d,
+    integrate_wrap_characteristics,
+)
 from sheetlock.io_s3 import (
     S3ZarrVolume,
     download_tifxyz,
@@ -171,7 +176,7 @@ def build_fig8_streaming_1024(b48: dict, b256: dict, b1024: dict, npz_path: Path
     ax_sl = fig.add_subplot(gs[0, 1])
     ax_sl.imshow(_norm_img(flat_sl), cmap="gray", aspect="auto")
     ax_sl.set_title(
-        f"sheetlock v0.6.0 streaming (conf-seam, tile=128)\n"
+        f"sheetlock v0.7.0 streaming (curv-frame, tile=128)\n"
         f"MAE {b1024['mae_vx']:.2f} vx, {b1024['crossings']} cross, "
         f"nat-drop {b1024.get('natural_dropout_mae_vx', 0.0):.2f} vx",
         fontsize=9.6, fontweight="bold",
@@ -226,7 +231,7 @@ def build_fig8_streaming_1024(b48: dict, b256: dict, b1024: dict, npz_path: Path
     ax_mem.set_ylim(0, max(rss) * 1.28)
     ax_mem.grid(axis="y", linestyle=":", alpha=0.5)
 
-    fig.suptitle("PHerc. 0139 (9.362 µm) — 1,024-Slice Constant-Memory Streaming Unwrapping (v0.6.0)", fontsize=13.3, fontweight="bold", y=0.985)
+    fig.suptitle("PHerc. 0139 (9.362 µm) — 1,024-Slice Constant-Memory Streaming Unwrapping (v0.7.0)", fontsize=13.3, fontweight="bold", y=0.985)
     fig.savefig(FIG_DIR / "fig8_streaming_1024slices.png", dpi=170, bbox_inches="tight")
     plt.close(fig)
 
@@ -316,11 +321,13 @@ def main() -> None:
             col[~fin] = np.interp(np.where(~fin)[0], np.where(fin)[0], col[fin])
 
     e_intact = build_sheet_energy(ct_cyl, m7_cyl, w_surf=1.0, w_ct=0.35, align_ct_lag=True)
-    trend_zt = estimate_macro_trend(ct_cyl)
+    guide_256 = integrate_wrap_characteristics(
+        estimate_slope_field_3d(ct_cyl, energy_ztr=e_intact), seed_r, d_min=d_min, d_max=d_max, seed_t=0
+    )
     sol_intact = solve_multilayer_3d(
         e_intact, K=6, d_min=d_min, d_max=d_max, seed_r_kz=seed_r,
         delta_theta=1, delta_z=1, lam_theta=0.18, lam_z=0.25, lam_coh=0.35,
-        trend_zt=trend_zt, trend_anchor_weight=0.02, backend="auto",
+        guide_kzt=guide_256, backend="auto",
     )
 
     # Check intact false-positive tear rate
@@ -399,7 +406,7 @@ def main() -> None:
     b1024_base_p = SCRATCH / "bench_1024_baselines.json"
     b1024_base = json.loads(b1024_base_p.read_text(encoding="utf-8")) if b1024_base_p.is_file() else None
     results = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
-    results["version"] = "0.6.0"
+    results["version"] = "0.7.0"
     results["benchmarks"]["pherc0139_streaming_1024sl"] = {
         **b1024,
         "baselines_1024sl": b1024_base["methods"] if b1024_base else None,
