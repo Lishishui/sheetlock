@@ -11,6 +11,11 @@ Targets [Vesuvius Challenge 2026 Open Problem #2](https://scrollprize.org/2026_o
 
 ---
 
+## What's New in v0.7.2 (Autocorrelation Spacing Fix)
+
+- **Fixed `estimate_sheet_spacing` left-boundary bug** (`src/sheetlock/energy.py`): replaced raw `argmax(mean_ac[min_lag:max_lag+1])` with interior strict local-maximum selection (preferring the earliest prominent positive peak ≥ 70% of the strongest peak so fundamental spacing `d` is picked over `2d` harmonics). Eliminates grabbing the decaying central autocorrelation lobe on broad sheets (e.g., `PHerc0211` blind spacing corrected from **`5.0 vx` → `18.0 vx`**).
+- Unit tests: **38/38 passed** (including new `tests/test_v072.py` regression tests).
+
 ## What's New in v0.7.1 (Official Compliance & Streaming Bugfixes)
 
 - **RFC-4122 UUIDs in `write_tifxyz`** (`io_s3.py`): emits standard 36-char UUIDs matching official `ScrollPrize/villa/spiral-fitting/tifxyz.py` and `vc::objects::util::isUuid()` (`6/6` drop-in meshes load unmodified into official `villa/spiral-fitting/tifxyz.py::load_tifxyz` and pass `vc_tifxyz2obj.exe`).

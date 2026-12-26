@@ -1,12 +1,13 @@
 # AGENTS.md — `sheetlock` Project Handoff
 
-> Updated 2026-12-26 (`v0.7.1`). Targets Vesuvius Challenge 2026 Open Problem #2 (*"Meshes: adding connectivity"*).
+> Updated 2026-12-26 (`v0.7.2`). Targets Vesuvius Challenge 2026 Open Problem #2 (*"Meshes: adding connectivity"*).
 
 ## Current Status
 
-- **Version**: `0.7.1` (MIT license, GitHub: `https://github.com/Lishishui/sheetlock`).
+- **Version**: `0.7.2` (MIT license, GitHub: `https://github.com/Lishishui/sheetlock`).
 - **Environment**: `.venv` has **`torch==2.9.1+cu126`** (`NVIDIA GeForce RTX 4060 Laptop GPU`, CUDA FP16 verified), `pymaxflow==1.3.2`, `zarr==2.18.7`.
-- **Tests**: `.venv\Scripts\pytest.exe -v` → **36/36 passed** (added `tests/test_v071.py`: RFC-4122 UUID, `build_sheet_energy(..., return_lag=True)`, streaming tear mask & unseeded tilted-Z tracking).
+- **Tests**: `.venv\Scripts\pytest.exe -v` → **38/38 passed** (added `tests/test_v072.py`: broad-lobe autocorrelation regression + fundamental-over-harmonic selection).
+- **`v0.7.2` bugfix**: `estimate_sheet_spacing` in `src/sheetlock/energy.py` now selects interior strict local maxima (earliest prominent positive peak ≥ 70% of max peak) instead of raw `argmax` over `[min_lag, max_lag]`, fixing the decaying central-lobe trap (`PHerc0211` blind spacing `5.0 vx → 18.0 vx`).
 - **`v0.7.1` compliance & bugfixes**: `write_tifxyz` emits RFC-4122 UUIDs (verified unmodified in official `ScrollPrize/villa/spiral-fitting/tifxyz.py::load_tifxyz` + `vc_tifxyz2obj.exe`); `solve_tiled_z_3d` supports `out_valid_mask_kzt` so `--tile-z > 0 --detect-tears` populates `mask.tif` in O(1) memory, eliminates redundant per-tile CT-lag recomputation, and propagates wrap identity in unseeded streaming without flat-pinning tilted Z-slices.
 - **Key `v0.7.0` results (curvilinear characteristic-frame coupled min-cut, diminishing-returns frontier)**:
   - **`1,024`-slice streaming** (`PHerc. 0139`, `1024×256×220`, `9.59 mm`, `17.69%` real natural `m7<20` dropouts): **`2.12 vx (19.8 µm)`**, P95 **`6.96 vx`**, jump **`5.61%`**, **`0` crossings** — **beats `greedy_ridge` (`3.10 vx`, `265,380` cross) AND `independent_optimal` (`2.68 vx`, `209,953` cross)**! Real natural-dropout MAE **`4.43 vx`**, jump **`17.30%`** (vs `56.52%` / `58.63%`); Peak RSS **`1,195.6 MiB`** (`tile_ws`: `306.4–317.3 MiB`).

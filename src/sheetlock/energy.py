@@ -38,7 +38,28 @@ def estimate_sheet_spacing(
     mean_ac = mean_ac / denom
 
     search = mean_ac[min_lag : max_lag + 1]
-    peak_lag = int(np.argmax(search)) + min_lag
+    # Find strict interior local maxima to avoid grabbing the decaying central
+    # autocorrelation lobe at the left boundary (e.g., PHerc0211 where lag=5 > lag=6..12
+    # before rising to the true inter-sheet peak at lag=21).
+    local_peaks: list[int] = []
+    for lag in range(min_lag, max_lag):
+        if mean_ac[lag] > mean_ac[lag - 1] and mean_ac[lag] >= mean_ac[lag + 1]:
+            local_peaks.append(lag)
+
+    if local_peaks:
+        pos_peaks = [lag for lag in local_peaks if mean_ac[lag] > 0.0]
+        cands = pos_peaks if pos_peaks else local_peaks
+        max_val = max(float(mean_ac[lag]) for lag in cands)
+        # Prefer the earliest prominent peak (>= 70% of max peak) so the
+        # fundamental sheet spacing d is picked instead of the 2*d harmonic.
+        if max_val > 0.0:
+            prominent = [lag for lag in cands if float(mean_ac[lag]) >= 0.7 * max_val]
+            peak_lag = prominent[0]
+        else:
+            peak_lag = max(cands, key=lambda lag: float(mean_ac[lag]))
+    else:
+        peak_lag = int(np.argmax(search)) + min_lag
+
     d_sheet = float(peak_lag)
     d_min = max(2, int(np.floor(0.55 * d_sheet)))
     d_max = max(d_min + 2, int(np.ceil(1.65 * d_sheet)))
