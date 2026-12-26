@@ -11,6 +11,13 @@ Targets [Vesuvius Challenge 2026 Open Problem #2](https://scrollprize.org/2026_o
 
 ---
 
+## What's New in v0.7.1 (Official Compliance & Streaming Bugfixes)
+
+- **RFC-4122 UUIDs in `write_tifxyz`** (`io_s3.py`): emits standard 36-char UUIDs matching official `ScrollPrize/villa/spiral-fitting/tifxyz.py` and `vc::objects::util::isUuid()` (`6/6` drop-in meshes load unmodified into official `villa/spiral-fitting/tifxyz.py::load_tifxyz` and pass `vc_tifxyz2obj.exe`).
+- **Streaming `--detect-tears` & unseeded wrap tracking** (`solver.py`, `cli.py`): `solve_tiled_z_3d(..., out_valid_mask_kzt=...)` now computes physical tear masks per tile so `sheetlock solve --tile-z > 0 --detect-tears` writes real `mask.tif` tear masks in O(1) memory; unseeded streaming (`seed_r_kz=None`) anchors each tile's curvilinear guide to the previous tile's boundary without pinning future tilted Z-slices flat.
+- **No redundant CT-lag pass** (`energy.py`, `solver.py`): `build_sheet_energy(..., return_lag=True)` returns the blind sub-voxel CT-to-surface lag directly, eliminating duplicate `compute_ct_sheetness` + Gaussian smoothing per streaming tile.
+- Unit tests: **36/36 passed** (including new `tests/test_v071.py`).
+
 ## What's New in v0.7.0 (`v0.6.0` → `v0.7.0`)
 
 | Upgrade | Measured Real-Scroll Impact (`v0.6.0` → `v0.7.0`) |

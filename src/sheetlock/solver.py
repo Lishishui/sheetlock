@@ -1652,6 +1652,7 @@ def solve_tiled_z_3d(
     backend: str = "auto",
     collect_gc: bool = True,
     resample_pad: int = 8,
+    out_valid_mask_kzt: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, dict]:
     """Constant-memory axial-tiled streaming solver over arbitrarily tall Z stacks.
 
@@ -1742,24 +1743,16 @@ def solve_tiled_z_3d(
         tile_io_s += time.perf_counter() - t_io0
 
         t_sv0 = time.perf_counter()
-        energy = build_sheet_energy(
+        energy, tile_lag = build_sheet_energy(
             ct_cyl,
             surf_cyl,
             w_surf=w_surf,
             w_ct=w_ct,
             align_ct_lag=align_ct_lag,
+            return_lag=True,
         )
         if surf_cyl is not None and align_ct_lag and float(w_ct) > 0.0:
-            from scipy.ndimage import gaussian_filter as _gf
-            from sheetlock.energy import compute_ct_sheetness, estimate_ct_surface_lag
-
-            sn = surf_cyl.astype(np.float32, copy=False)
-            if float(sn.max()) > 1.5:
-                sn = sn / 255.0
-            sn = _gf(np.clip(sn, 0.0, 1.0), sigma=(0.5, 0.6, 0.8), mode="nearest")
-            tile_lags.append(
-                round(estimate_ct_surface_lag(compute_ct_sheetness(ct_cyl), np.clip(sn, 0.0, 1.0)), 3)
-            )
+            tile_lags.append(round(float(tile_lag), 3))
         shear_p95 = estimate_radial_shear(ct_cyl)
         if shear_gate and float(shear_gate_hi) > float(shear_gate_lo):
             s_frac = float(np.clip((shear_p95 - float(shear_gate_lo)) / (float(shear_gate_hi) - float(shear_gate_lo)), 0.0, 1.0))
@@ -1780,11 +1773,18 @@ def solve_tiled_z_3d(
         trend_zt = None
         slope_3d = None
         guide_kzt = None
+        s_tile_pin = s_tile
         if use_curvilinear_guide:
             if s_tile is None:
-                s_dmin = int(np.min(d_min_arr)) if d_min_arr.size else 1
-                s_dmax = int(np.max(d_max_arr)) if d_max_arr is not None and d_max_arr.size else None
-                s_tile_use = auto_seed_sheets(energy, K=K, d_min=s_dmin, d_max=s_dmax, seed_t=seed_t)
+                if t_idx > 0:
+                    # Anchor curvilinear guide & wrap identity at previous tile's solved boundary
+                    # WITHOUT hard-pinning seed_t flat across future tilted z-slices.
+                    s_tile_use = np.repeat(r_full[:, zs : zs + 1, seed_t], ze - zs, axis=1)
+                else:
+                    s_dmin = int(np.min(d_min_arr)) if d_min_arr.size else 1
+                    s_dmax = int(np.max(d_max_arr)) if d_max_arr is not None and d_max_arr.size else None
+                    s_tile_use = auto_seed_sheets(energy, K=K, d_min=s_dmin, d_max=s_dmax, seed_t=seed_t)
+                    s_tile_pin = s_tile_use
             else:
                 s_tile_use = s_tile
             slope_3d = estimate_slope_field_3d(ct_cyl, energy_ztr=energy, radial_pool_sigma=radial_pool_sigma)
@@ -1831,7 +1831,7 @@ def solve_tiled_z_3d(
             K=K,
             d_min=d_min_arr,
             d_max=d_max_arr,
-            seed_r_kz=s_tile,
+            seed_r_kz=s_tile_pin,
             seed_t=seed_t,
             extra_seeds=ex_tile,
             delta_theta=eff_dt,
@@ -1856,6 +1856,10 @@ def solve_tiled_z_3d(
 
         if t_idx == 0:
             r_full[:, zs:ze, :] = r_tile
+            if out_valid_mask_kzt is not None:
+                out_valid_mask_kzt[:, zs:ze, :] = compute_sheet_validity_mask(
+                    ct_cyl, r_tile, surf_cyl=surf_cyl, energy_ztr=energy
+                )
         else:
             ov_actual = prev_ze - zs
             if ov_actual > 0:
@@ -1869,6 +1873,14 @@ def solve_tiled_z_3d(
                 r_full[:, zs:prev_ze, :] = blended
             if ze > prev_ze:
                 r_full[:, prev_ze:ze, :] = r_tile[:, ov_actual:, :]
+            if out_valid_mask_kzt is not None:
+                vm_tile = compute_sheet_validity_mask(
+                    ct_cyl, r_tile, surf_cyl=surf_cyl, energy_ztr=energy
+                )
+                if ov_actual > 0:
+                    out_valid_mask_kzt[:, zs:prev_ze, :] &= vm_tile[:, :ov_actual, :]
+                if ze > prev_ze:
+                    out_valid_mask_kzt[:, prev_ze:ze, :] = vm_tile[:, ov_actual:, :]
 
         prev_ze = ze
         ws_now = _get_current_ws_mb()

@@ -84,6 +84,11 @@ def _cmd_solve(args: argparse.Namespace) -> None:
             d_max_use = infer_pair_d_max(seed_r, base_d_max=d_max_base)
         del p_ct, p_sf
 
+        valid_mask_kzt = (
+            np.ones((args.num_sheets, frame.shape[0], frame.shape[1]), dtype=bool)
+            if args.detect_tears
+            else None
+        )
         r_sol, streaming_stats = solve_tiled_z_3d(
             ct_vol,
             surf_vol,
@@ -104,6 +109,7 @@ def _cmd_solve(args: argparse.Namespace) -> None:
             trend_anchor_weight=args.trend_anchor_weight,
             use_curvilinear_guide=(not getattr(args, "no_curvilinear", False)),
             backend=args.backend,
+            out_valid_mask_kzt=valid_mask_kzt,
         )
     else:
         bz0, bz1, by0, by1, bx0, bx1 = frame.bounding_box_zyx(pad=4)
@@ -151,9 +157,12 @@ def _cmd_solve(args: argparse.Namespace) -> None:
             backend=args.backend,
         )
 
-    valid_mask_kzt = None
-    if args.detect_tears and ct_cyl is not None:
-        valid_mask_kzt = compute_sheet_validity_mask(ct_cyl, r_sol, surf_cyl=surf_cyl, energy_ztr=energy)
+    if int(getattr(args, "tile_z", 0)) == 0:
+        valid_mask_kzt = (
+            compute_sheet_validity_mask(ct_cyl, r_sol, surf_cyl=surf_cyl, energy_ztr=energy)
+            if (args.detect_tears and ct_cyl is not None)
+            else None
+        )
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

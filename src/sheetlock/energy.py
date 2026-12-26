@@ -167,7 +167,8 @@ def build_sheet_energy(
     surf_smooth_sigma: Tuple[float, float, float] = (0.5, 0.6, 0.8),
     align_ct_lag: bool = True,
     max_ct_lag: int = 4,
-) -> np.ndarray:
+    return_lag: bool = False,
+) -> np.ndarray | Tuple[np.ndarray, float]:
     """Build fused sheet-likeness score E(z, theta, r) in [0, 1] (higher = on sheet).
 
     Where `surf_cyl` (e.g. published m7 prediction) is present, it dominates.
@@ -178,7 +179,7 @@ def build_sheet_energy(
     """
     ct_resp = compute_ct_sheetness(ct_cyl, sigma_z=sigma_z, sigma_t=sigma_t, sigma_r=sigma_r)
     if surf_cyl is None:
-        return ct_resp
+        return (ct_resp, 0.0) if return_lag else ct_resp
 
     s = surf_cyl.astype(np.float32, copy=False)
     s_max = float(s.max())
@@ -190,14 +191,15 @@ def build_sheet_energy(
 
     denom = max(float(w_surf), 1e-8)
     s_norm = np.clip(float(w_surf) * s / denom, 0.0, 1.0)
+    lag_r = 0.0
     if align_ct_lag and float(w_ct) > 0.0:
-        lag_r = estimate_ct_surface_lag(ct_resp, s_norm, max_lag=max_ct_lag)
+        lag_r = float(estimate_ct_surface_lag(ct_resp, s_norm, max_lag=max_ct_lag))
         ct_resp = align_ct_to_surface(ct_resp, lag_r)
 
     # Confidence-gated fusion: where m7 is strong (s ~ 1), preserve its sharp peak;
     # where m7 drops out (holes, s ~ 0), smoothly fill with CT radial ridge sheetness.
-    energy = np.maximum(s_norm, float(w_ct) * ct_resp)
-    return np.clip(energy, 0.0, 1.0).astype(np.float32)
+    energy = np.clip(np.maximum(s_norm, float(w_ct) * ct_resp), 0.0, 1.0).astype(np.float32)
+    return (energy, lag_r) if return_lag else energy
 
 
 def estimate_macro_trend(

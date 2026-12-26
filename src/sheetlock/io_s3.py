@@ -411,7 +411,7 @@ def write_tifxyz(
         "format": "tifxyz",
         "scale": [sx, sy],
         "type": "seg",
-        "uuid": uuid_str or uuid_lib.uuid4().hex[:16],
+        "uuid": uuid_str or str(uuid_lib.uuid4()),
     }
     (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return d
