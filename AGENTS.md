@@ -1,12 +1,13 @@
 # AGENTS.md — `sheetlock` Project Handoff
 
-> Updated 2026-12-26 (`v0.7.2`). Targets Vesuvius Challenge 2026 Open Problem #2 (*"Meshes: adding connectivity"*).
+> Updated 2026-12-26 (`v0.7.3`). Targets Vesuvius Challenge 2026 Open Problem #2 (*"Meshes: adding connectivity"*).
 
 ## Current Status
 
-- **Version**: `0.7.2` (MIT license, GitHub: `https://github.com/Lishishui/sheetlock`).
+- **Version**: `0.7.3` (MIT license, GitHub: `https://github.com/Lishishui/sheetlock`).
 - **Environment**: `.venv` has **`torch==2.9.1+cu126`** (`NVIDIA GeForce RTX 4060 Laptop GPU`, CUDA FP16 verified), `pymaxflow==1.3.2`, `zarr==2.18.7`.
-- **Tests**: `.venv\Scripts\pytest.exe -v` → **38/38 passed** (added `tests/test_v072.py`: broad-lobe autocorrelation regression + fundamental-over-harmonic selection).
+- **Tests**: `.venv\Scripts\pytest.exe -v` → **38/38 passed**.
+- **`v0.7.3` re-verification**: Verified all 6 headline ROIs produce bit-for-bit identical `(d_est, d_min, d_max)` under `v0.7.2`'s interior-peak `estimate_sheet_spacing`, and re-ran full end-to-end `PHerc0139` `1,024`-slice streaming (`MAE=2.116 vx`, `P95=6.958 vx`, `jump=5.61%`, `nat_drop MAE=4.431 vx`, `0` crossings, `Peak RSS=1,167.4 MiB`).
 - **`v0.7.2` bugfix**: `estimate_sheet_spacing` in `src/sheetlock/energy.py` now selects interior strict local maxima (earliest prominent positive peak ≥ 70% of max peak) instead of raw `argmax` over `[min_lag, max_lag]`, fixing the decaying central-lobe trap (`PHerc0211` blind spacing `5.0 vx → 18.0 vx`).
 - **`v0.7.1` compliance & bugfixes**: `write_tifxyz` emits RFC-4122 UUIDs (verified unmodified in official `ScrollPrize/villa/spiral-fitting/tifxyz.py::load_tifxyz` + `vc_tifxyz2obj.exe`); `solve_tiled_z_3d` supports `out_valid_mask_kzt` so `--tile-z > 0 --detect-tears` populates `mask.tif` in O(1) memory, eliminates redundant per-tile CT-lag recomputation, and propagates wrap identity in unseeded streaming without flat-pinning tilted Z-slices.
 - **Key `v0.7.0` results (curvilinear characteristic-frame coupled min-cut, diminishing-returns frontier)**:

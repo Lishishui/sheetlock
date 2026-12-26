@@ -11,6 +11,13 @@ Targets [Vesuvius Challenge 2026 Open Problem #2](https://scrollprize.org/2026_o
 
 ---
 
+## What's New in v0.7.3 (Post-Fix Headline Benchmark Re-Verification)
+
+- **Re-verified all headline benchmarks under `v0.7.2` autocorrelation peak selection** (`src/sheetlock/energy.py`):
+  - All 6 benchmark ROI spacing outputs (`PHerc0139 R1`, `R2`, `256sl`, `1,024sl` probe, `PHerc0211 crop1711`, `PHerc0332 L2`) are **bit-for-bit identical** before vs after `v0.7.2`.
+  - Full end-to-end **`PHerc0139` `1,024`-slice streaming re-run** confirms exact reproduction: **`MAE = 2.116 vx (19.81 µm)`**, `P95 = 6.958 vx`, jump `5.61%`, `natural_dropout MAE = 4.431 vx` / jump `17.30%`, `median seam = 0.138 vx` / `max = 6.503 vx`, **`0` crossings**, `Peak RSS = 1,167.4 MiB` (`tile_ws = 278.9–287.7 MiB`), `vc_reader_audit all_valid = true`.
+- Unit tests: **38/38 passed**.
+
 ## What's New in v0.7.2 (Autocorrelation Spacing Fix)
 
 - **Fixed `estimate_sheet_spacing` left-boundary bug** (`src/sheetlock/energy.py`): replaced raw `argmax(mean_ac[min_lag:max_lag+1])` with interior strict local-maximum selection (preferring the earliest prominent positive peak ≥ 70% of the strongest peak so fundamental spacing `d` is picked over `2d` harmonics). Eliminates grabbing the decaying central autocorrelation lobe on broad sheets (e.g., `PHerc0211` blind spacing corrected from **`5.0 vx` → `18.0 vx`**).
