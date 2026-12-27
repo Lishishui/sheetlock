@@ -4,6 +4,16 @@ All notable changes and verified benchmark milestones for `sheetlock` are docume
 
 ---
 
+## v0.7.6 (`PHerc. 0211 W6` Unsegmented Adjacent-Wrap Case Study & Verification Bundle)
+
+- **Standalone reproducible `W6` falsification suite** (`benchmarks/run_pherc0211_w6_verify.py`, `benchmarks/results_pherc0211_w6_verify.json`, `docs/figures/fig11_pherc0211_w6_crosstalk_ablation.png`, `docs/figures/fig12_pherc0211_w6_extended_fov.png`):
+  - Extended pre-fracture RFC-4122 mesh committed at `docs/candidates/PHerc0211_W6_extended.tifxyz` (`z=[8448, 9120)`, `uuid=041c7d06-6a8c-46e0-9248-1955e0c22511`, `0` crossings, `W5/crop1711 P1` overlap `MAE=2.591 vx`).
+  - Independent two-seed agreement (`ink_9um seed43/20k` vs `seed42/50k`): `r=+0.636` full / `+0.611` pre-fracture (`Dice 0.623`, `AUROC 0.841`), hotspot `m7=254.4/255`, depth peak `+2.5 vx`, `W7` crosstalk `M1 +0.216 / M2 -0.109` (`-0.001` inside hotspot), `gap_67` median `19.6 vx` (`p10=16.3 vx`), `σ=0.0` unfaired `M1↔M2 r=+0.514` (`vs base M1 +0.789 / M2 +0.877`), cubic `σ=2.0, order=3` `r=+0.993 / +0.986`.
+  - Release attaches standalone `PHerc0211_W6_extended_tifxyz.zip` and full `PHerc0211_W6_review_bundle.zip` for community `reader-v4` / `argus-v3` inspection.
+- **Tests**: **46/46 passed** (including `tests/test_v076.py`; relaxed `test_v075.py` version check to `>= (0, 7, 5)`).
+
+---
+
 ## v0.7.5 (Real Natural `m7<20` Dropout Ink-Recovery Proof, Tiled `C²` Renderer & GPU `robust_mad`)
 
 - **Real natural `m7 < 20` dropout `ink_9um` benchmark (zero synthetic holes)** (`benchmarks/run_natural_dropout_ink_1024.py`, `benchmarks/results_natural_dropout_ink_1024.json`, `docs/figures/fig10_pherc0139_natural_dropout_ink_1024.png`):

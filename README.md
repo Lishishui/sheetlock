@@ -1,7 +1,7 @@
 # sheetlock
 
 [![CI](https://github.com/Lishishui/sheetlock/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishishui/sheetlock/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.7.5-blue)](https://github.com/Lishishui/sheetlock/releases/tag/v0.7.5)
+[![Release](https://img.shields.io/badge/release-v0.7.6-blue)](https://github.com/Lishishui/sheetlock/releases/tag/v0.7.6)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **Coupled multi-sheet optimal-surface unwrapper and merger/hole repair solver for Herculaneum papyrus scrolls.**
@@ -12,9 +12,9 @@ Targets [Vesuvius Challenge 2026 Open Problem #2](https://scrollprize.org/2026_o
 - **Zero-crossing `1,024`-slice (`9.59 mm`) constant-memory streaming**: **`MAE = 2.116 vx (19.81 µm)`**, jump **`5.61%`**, **`0` crossings** at **`1,167.4 MiB` Peak RSS** (`v0.7.3` re-run; `1,195.6 MiB` `v0.7.0`, `tile_ws = 278.9–287.7 MiB`) — beating both `greedy_ridge` (`3.10 vx` / `265,380` crossings) and `independent_optimal` (`2.68 vx` / `209,953` crossings), slashing real natural `m7 < 20` dropout jump rate **`54.25%` → `17.30%` (`-68.1%`)**.
 - **`C²` surface-normal fairing + `scrollprize/ink_9um`**: Removes voxel-staircase normal ripples before 28-layer OME-Zarr rendering (`w028` / `w029` full-wrap `r = +0.861 / +0.851`, 4-wrap mean hole `r = +0.598`, **`0` crossings**).
 - **Pure real natural `m7 < 20` dropout `ink_9um` recovery (`v0.7.5`, zero synthetic holes)**: Across all 6 `1,024`-slice wraps (`17.69%` real natural dropout), `sheetlock` (`0` crossings) raises 6-wrap mean natural-dropout Pearson `r` **`0.443` / `0.496` → `0.687`** (`w027` `43.4%` dropout: **`+0.787`** vs `+0.580` / `+0.223`; `w029`: **`+0.895`** vs `+0.226` / `+0.300`) and full-wrap mean `r` **`0.699` / `0.777` → `0.849`**.
-- **Official C++ `ScrollPrize/villa` (`54e1f07`) verified**: compiled Linux **`vc_object_store`** ingests **`6/6`** `1,024`-slice wraps + intact & tear-masked meshes (`problems=[]`, RFC-4122 UUIDs enforced via `--require-uuid`); prebuilt Win64 **`vc_tifxyz2obj.exe`** passes **`9/9`** meshes exit `0`; **`44/44` unit tests**.
+- **Official C++ `ScrollPrize/villa` (`54e1f07`) verified**: compiled Linux **`vc_object_store`** ingests **`6/6`** `1,024`-slice wraps + intact & tear-masked meshes (`problems=[]`, RFC-4122 UUIDs enforced via `--require-uuid`); prebuilt Win64 **`vc_tifxyz2obj.exe`** passes **`9/9`** meshes exit `0`; **`46/46` unit tests**.
 
-> Full version history (`v0.7.0` → `v0.7.5`) lives in [`CHANGELOG.md`](CHANGELOG.md). Integration guide: [`docs/VILLA_INTEGRATION.md`](docs/VILLA_INTEGRATION.md).
+> Full version history (`v0.7.0` → `v0.7.6`) lives in [`CHANGELOG.md`](CHANGELOG.md). Integration guide: [`docs/VILLA_INTEGRATION.md`](docs/VILLA_INTEGRATION.md).
 
 ---
 
@@ -77,6 +77,16 @@ Reproduced end-to-end by [`benchmarks/run_natural_dropout_ink_1024.py`](benchmar
 
 Standout real-dropout wraps: **`w027`** (`43.4%` dropout): `sheetlock` **`r=+0.787`** vs `indep +0.580` / `greedy +0.223`; **`w029`** (`7.6%`): **`+0.895`** vs `+0.226` / `+0.300`; **`w030`** (`12.4%`): **`+0.720`** vs `+0.428` / `+0.531` (`w026`: `+0.271` vs `+0.162` / `+0.213`; `w025`: `+0.839` vs `+0.918`; `w028`: `+0.610` vs `+0.664`).
 
+### Unsegmented `PHerc. 0211` Adjacent-Wrap Case Study (`W6`, `ns=+1`, `z=8448–9120`)
+
+Reproduced by [`benchmarks/run_pherc0211_w6_verify.py`](benchmarks/run_pherc0211_w6_verify.py) ([`results_pherc0211_w6_verify.json`](benchmarks/results_pherc0211_w6_verify.json)); pre-fracture RFC-4122 mesh committed at [`docs/candidates/PHerc0211_W6_extended.tifxyz`](docs/candidates/PHerc0211_W6_extended.tifxyz) (`uuid=041c7d06-6a8c-46e0-9248-1955e0c22511`).
+
+![PHerc. 0211 W6 Extended Axial View](docs/figures/fig12_pherc0211_w6_extended_fov.png)
+
+- **Two-seed cross-check (`ink_9um` `seed43/20k` vs `seed42/50k`, `ls ∈ {4,6,8}`)**: `W6 (ns=+1)` reaches **`r=+0.636`** full / **`+0.611` pre-fracture (`z<9000`, Dice `0.623`, AUROC `0.841`)**, vs `W4 (crop1711 Pass 3)` control **`+0.373`**. Hotspot centroid `(z, y, x) ≈ (8747, 3286, 3607)`, `m7` mean **`254.4/255`** (`0.12% < 20`), `W5 (crop1711 P1)` overlap `MAE=2.59 vx` (`0` crossings).
+- **Normal-depth & crosstalk falsification** ([`fig11_pherc0211_w6_crosstalk_ablation.png`](docs/figures/fig11_pherc0211_w6_crosstalk_ablation.png)): 40-layer normal sweep peaks cleanly at **`+2.5 vx`** (consistent with local `CT→m7` lag `~+1.5 vx`); `W6 (ns=+1)` vs adjacent `W7 (ns=-1)` correlation is `M1 r=+0.216`, `M2 r=-0.109` (`-0.001` inside hotspot); `gap_67` inside hotspot has median **`19.6 vx`** (`p10=16.3 vx`, wider than background `16.9 vx`); raw unfaired `σ=0.0` retains `M1↔M2 r=+0.514` (`vs base: M1 +0.789 / M2 +0.877`), and cubic `σ=2.0, order=3` matches baseline at **`r=+0.993 / +0.986`**.
+- **Honest caveats**: `9.362 µm` `ink_9um` produces diffuse probability blobs (not confirmed legible Greek letters), and a vertical dark crease/crack borders `arc px ≈ 350–400` near the right edge of the `z≈8760` cluster. Released strictly as a reproducible candidate for `reader-v4` / `argus-v3` and papyrological review.
+
 ### Synthetic `64×28` Hole Recovery Ablation (`256` Slices)
 
 | Wrap (`ns`) | Method | Geo MAE | Hole MAE | Full `r` (`C² mo`) | Hole `r` / Dice / AUROC (`C² mo`) |
@@ -98,7 +108,7 @@ Standout real-dropout wraps: **`w027`** (`43.4%` dropout): `sheetlock` **`r=+0.7
 git clone https://github.com/Lishishui/sheetlock.git
 cd sheetlock
 pip install -e ".[dev]"
-pytest -v                                                             # 44/44 tests pass
+pytest -v                                                             # 46/46 tests pass
 python examples/villa_dropin_repair.py --out outputs/villa_demo --detect-tears --export-sv
 sheetlock validate-tifxyz --require-uuid outputs/pherc0139_1024sl_streaming/w028_1024sl_sheetlock.tifxyz
 ```

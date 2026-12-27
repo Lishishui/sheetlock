@@ -50,7 +50,8 @@ def _make_synthetic_scene():
 
 
 def test_version_v075():
-    assert sheetlock.__version__ == "0.7.5"
+    parts = tuple(int(x) for x in sheetlock.__version__.split(".")[:3])
+    assert parts >= (0, 7, 5)
 
 
 def test_render_surface_volume_cyl_tiled_matches_monolithic_bit_exact():
