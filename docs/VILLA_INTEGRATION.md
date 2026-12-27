@@ -35,6 +35,7 @@ Tested directly against `ScrollPrize/villa` release **`VC3D-54e1f07-2026-12-25-w
 - **Tear-masked `w028_tear_masked.tifxyz`**: passes `--strict-scale`, renders **`12/12` tiles (100%)**, writes 5 LZW TIFFs (`279×496`, center `02.tif` `mean=79.34`, `zero_frac=16.98%` with crisp cutout).
 - **Tamper check (`+30%` column scale)**: `--strict-scale` refuses rendering and writes **`0` TIFFs**.
 - **Upstream Win64 quirk**: On this Windows build, `vc_render_tifxyz.exe` hangs during process exit teardown *after* flushing output (even on early `--strict-scale` refusal); pass `--log-path` and enforce a timeout in headless scripts.
+- **Compiled Linux C++ `vc_object_store` (`ScrollPrize/villa 54e1f07`)**: Verified in `v0.7.4` — all `6/6` `1,024`-slice streaming wraps plus freshly exported intact and tear-masked (`mask.tif`) `sheetlock` meshes ingest via `ObjectStore.ingest_geometry_source("surface", ...)` with **`problems=[]`**. Pass `--require-uuid` to `sheetlock validate-tifxyz` to enforce strict RFC-4122 UUIDs.
 
 ## 3. Constant-Memory Streaming & `C²`-Faired OME-Zarr v2 Surface Volumes
 
@@ -42,7 +43,7 @@ Tested directly against `ScrollPrize/villa` release **`VC3D-54e1f07-2026-12-25-w
 # Turnkey drop-in repair + tear mask + C2-faired 28-layer OME-Zarr v2 export
 python examples/villa_dropin_repair.py --out outputs/villa_demo --detect-tears --export-sv
 
-# Stream 1,024 slices in constant O(1) memory (~250-262 MiB per tile, Peak RSS 866 MiB)
+# Stream 1,024 slices in constant O(1) memory (tile_ws 278.9–287.7 MiB, Peak RSS 1,167.4 MiB in v0.7.3 re-run; 1,195.6 MiB v0.7.0)
 sheetlock solve \
   --ct PHerc0139/volumes/20250728140407-9.362um-1.2m-113keV-masked.zarr/0 \
   --surf PHerc0139/representations/predictions/surfaces/20250728140407-surface-20260413222639-surface-m7-L0-th0.2.zarr/0 \
@@ -54,7 +55,7 @@ sheetlock solve \
   --out outputs/pherc0139_1024sl
 ```
 
-`--surface-smooth-sigma 2.0` (default in `v0.6.0`) applies gentle `C²` Gaussian fairing to `r_world` before computing surface normals, eliminating voxel-staircase normal ripples and raising 4-wrap mean `ink_9um` hole correlation from `0.133` → `0.558` (`0.565` nolag) while keeping `PHerc. 0211` Fidelity Gate at `CT r=0.9463`, `mo r=0.9261`.
+`--surface-smooth-sigma 2.0` (default since `v0.6.0`) applies gentle `C²` Gaussian fairing to `r_world` before computing surface normals, eliminating voxel-staircase normal ripples and raising 4-wrap mean `ink_9um` hole correlation from `0.200` → **`0.598`** (`sheetlock_nolag`) / `0.219` → **`0.520`** (`sheetlock_lag`) under the `v0.7.0+` curvilinear frame (full-wrap `w028` / `w029` `r = +0.861 / +0.851`, `0` crossings), while keeping `PHerc. 0211` Fidelity Gate at `CT r=0.9463`, `mo r=0.9261`.
 
 ## 4. What Is Not Yet Done
 
