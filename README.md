@@ -11,6 +11,13 @@ Targets [Vesuvius Challenge 2026 Open Problem #2](https://scrollprize.org/2026_o
 
 ---
 
+## What's New in v0.7.4 (C++ `vc_object_store` Ingest Verification, UUID Validator & Version Sync)
+
+- **Compiled C++ `vc_object_store` (`ScrollPrize/villa 54e1f07`) verification**: Confirmed **all `6/6` `1,024`-slice streaming wraps** plus freshly exported intact and tear-masked (`mask.tif`) `sheetlock` meshes ingest cleanly via `ObjectStore.ingest_geometry_source("surface", ...)` with **`problems=[]`** (while pre-`v0.7.1` 16-hex legacy UUIDs are rejected by C++ as `invalid UUID`).
+- **RFC-4122 UUID validation** (`src/sheetlock/io_s3.py`, `src/sheetlock/cli.py`): `validate_tifxyz_vc_reader(..., require_rfc4122_uuid=False)` now reports `uuid_rfc4122` and `warnings` (preserving compatibility with legacy S3 meshes by default, while failing cleanly when `--require-uuid` is passed on CLI or during `_cmd_solve` self-audits).
+- **Synced package version**: Fixed stale `sheetlock.__version__` (`0.7.1` → `0.7.4`, matching `pyproject.toml`), reconciled README RSS note (`1,195.6 MiB` `v0.7.0` vs `1,167.4 MiB` `v0.7.3` re-run), and added regression tests in `tests/test_v074.py`.
+- Unit tests: **41/41 passed**.
+
 ## What's New in v0.7.3 (Post-Fix Headline Benchmark Re-Verification)
 
 - **Re-verified all headline benchmarks under `v0.7.2` autocorrelation peak selection** (`src/sheetlock/energy.py`):
@@ -73,7 +80,7 @@ Targets [Vesuvius Challenge 2026 Open Problem #2](https://scrollprize.org/2026_o
 
 ---
 
-## Quantitative Benchmarks (Real S3 Scroll Data, v0.7.0)
+## Quantitative Benchmarks (Real S3 Scroll Data, v0.7.0 — Re-Verified Under v0.7.2+)
 
 All metrics are copied verbatim from [`benchmarks/results.json`](benchmarks/results.json). Every scroll uses a **100% blind official umbilicus**. `independent_optimal` runs the **exact same** fused 3D TLS curvilinear characteristic frame (`guide_kzt`), lag-aligned energy, residual-smooth 3D Stage 1a/1b min-cut, and Stage 2 refinement with inter-sheet coupling disabled (`K=1` per sheet).
 
@@ -105,7 +112,7 @@ All metrics are copied verbatim from [`benchmarks/results.json`](benchmarks/resu
 | | `independent_optimal` (tiled) | 2.68 / 25.1 | 9.98 | 7.01 *(58.6% jmp)* | 17.32% | 209,953 | -1.717 | 32.44 s |
 | | **`sheetlock` streaming (`tile=128`)** | **2.12 / 19.8** | **6.96** | **4.43** *(**17.3%** jmp)* | **5.61%** | **0** | **4.00** | **119.02 s** *(+14.9s I/O)* |
 
-*Clean-subprocess Peak RSS scaling (zero PyTorch loaded):* `48sl` monolithic: **`415.8 MiB`** → `256sl` monolithic: **`1,776.6 MiB`** → **`1,024sl` streaming (`4.89×` more voxels): `1,195.6 MiB`** (`tile_ws`: **`306.4–317.3 MiB`**, median seam diff **`0.138 vx`**, max **`6.503 vx`**).
+*Clean-subprocess Peak RSS scaling (zero PyTorch loaded):* `48sl` monolithic: **`415.8 MiB`** → `256sl` monolithic: **`1,776.6 MiB`** → **`1,024sl` streaming (`4.89×` more voxels): `1,195.6 MiB`** (`v0.7.0`; **`1,167.4 MiB`** in `v0.7.3` post-fix re-run; `tile_ws`: `278.9–317.3 MiB`, median seam diff **`0.138 vx`**, max **`6.503 vx`**).
 
 *R1 backend timings:* `auto`: `2.00 s` | `maxflow` (Boykov–Kolmogorov): `1.94 s` | `scipy` (Dinic): `3.03 s` (vs `40.29 s` in `v0.3.0`).
 
@@ -155,7 +162,7 @@ Model: `scrollprize/ink_9um` (`hybrid_3d2d-seed43/step-020000.pth`, MIT license,
 git clone https://github.com/Lishishui/sheetlock.git
 cd sheetlock
 uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
-pytest -v                                                             # 33/33 tests pass
+pytest -v                                                             # 41/41 tests pass
 python examples/villa_dropin_repair.py --out outputs/villa_demo --detect-tears --export-sv
 sheetlock validate-tifxyz outputs/pherc0139_1024sl_streaming/w028_1024sl_sheetlock.tifxyz
 ```

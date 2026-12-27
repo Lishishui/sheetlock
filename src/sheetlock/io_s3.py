@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import threading
 import time
 import uuid as uuid_lib
@@ -417,15 +418,22 @@ def write_tifxyz(
     return d
 
 
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
 def validate_tifxyz_vc_reader(
     mesh_dir: str | Path,
     max_scale_dev: float = 0.05,
+    require_rfc4122_uuid: bool = False,
 ) -> dict:
     """Validate a tifxyz directory against ScrollPrize/villa vc_reader/src/cpp/tifxyz/tifxyz.cpp rules.
 
     Checks required files, float32 matching 2D grid shapes, optional mask.tif shape,
     meta.json scale [sx, sy] positive & finite, checkScale deviation < max_scale_dev,
-    finite non-sentinel bbox, non-negative area, and valid_count > 0.
+    finite non-sentinel bbox, non-negative area, valid_count > 0, and RFC-4122 UUID
+    (warning by default so legacy S3 meshes pass, or error when ``require_rfc4122_uuid=True``).
     """
     d = Path(mesh_dir)
     errors = []
@@ -523,6 +531,19 @@ def validate_tifxyz_vc_reader(
     if area is None or not isinstance(area, (int, float)) or not math.isfinite(float(area)) or float(area) < 0.0:
         errors.append(f"meta.json 'area' must be a non-negative finite number, got {area!r}")
 
+    warnings = []
+    raw_uuid = meta.get("uuid")
+    uuid_rfc4122 = isinstance(raw_uuid, str) and bool(_UUID_RE.match(raw_uuid))
+    if not uuid_rfc4122:
+        msg = (
+            f"uuid {raw_uuid!r} is not RFC-4122; C++ vc_object_store requires a canonical UUID "
+            "(or --derive-uuids at ingest)"
+        )
+        if require_rfc4122_uuid:
+            errors.append(msg)
+        else:
+            warnings.append(msg)
+
     return {
         "valid": len(errors) == 0,
         "path": str(d),
@@ -534,8 +555,10 @@ def validate_tifxyz_vc_reader(
         "scale_dev_col": round(dev_col, 5) if math.isfinite(dev_col) else None,
         "scale_dev_row": round(dev_row, 5) if math.isfinite(dev_row) else None,
         "area": float(area) if area is not None and math.isfinite(float(area)) else None,
-        "uuid": meta.get("uuid"),
+        "uuid": raw_uuid,
+        "uuid_rfc4122": uuid_rfc4122,
         "format": meta.get("format"),
         "type": meta.get("type"),
+        "warnings": warnings,
         "errors": errors,
     }

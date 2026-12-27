@@ -174,7 +174,7 @@ def _cmd_solve(args: argparse.Namespace) -> None:
         else:
             x, y, z, scale = frame.surface_to_tifxyz_grid(r_sol[k], grid_step_vx=args.grid_step)
             p = write_tifxyz(out_dir / f"sheet_{k:02d}.tifxyz", x, y, z, scale=scale)
-        audits.append(validate_tifxyz_vc_reader(p))
+        audits.append(validate_tifxyz_vc_reader(p, require_rfc4122_uuid=True))
         if args.export_surface_volume:
             sv = render_surface_volume_cyl(
                 ct_vol,
@@ -295,7 +295,11 @@ def _cmd_repair(args: argparse.Namespace) -> None:
 
 
 def _cmd_validate_tifxyz(args: argparse.Namespace) -> None:
-    report = validate_tifxyz_vc_reader(args.dir, max_scale_dev=args.max_scale_dev)
+    report = validate_tifxyz_vc_reader(
+        args.dir,
+        max_scale_dev=args.max_scale_dev,
+        require_rfc4122_uuid=bool(args.require_uuid),
+    )
     print(json.dumps(report, indent=2))
     if not report["valid"]:
         raise SystemExit(1)
@@ -377,6 +381,11 @@ def main(argv=None) -> None:
     p_val = sub.add_parser("validate-tifxyz", help="Validate a tifxyz directory against vc_reader C++ rules.")
     p_val.add_argument("dir", help="Path to .tifxyz directory.")
     p_val.add_argument("--max-scale-dev", type=float, default=0.05)
+    p_val.add_argument(
+        "--require-uuid",
+        action="store_true",
+        help="Fail validation if meta.json uuid is not canonical RFC-4122 (required by C++ vc_object_store).",
+    )
     p_val.set_defaults(func=_cmd_validate_tifxyz)
 
     args = parser.parse_args(argv)
