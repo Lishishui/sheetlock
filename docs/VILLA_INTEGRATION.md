@@ -55,7 +55,7 @@ sheetlock solve \
   --out outputs/pherc0139_1024sl
 ```
 
-`--surface-smooth-sigma 2.0` (default since `v0.6.0`) applies gentle `C²` Gaussian fairing to `r_world` before computing surface normals, eliminating voxel-staircase normal ripples and raising 4-wrap mean `ink_9um` hole correlation from `0.200` → **`0.598`** (`sheetlock_nolag`) / `0.219` → **`0.520`** (`sheetlock_lag`) under the `v0.7.0+` curvilinear frame (full-wrap `w028` / `w029` `r = +0.861 / +0.851`, `0` crossings), while keeping `PHerc. 0211` Fidelity Gate at `CT r=0.9463`, `mo r=0.9261`.
+`--surface-smooth-sigma 2.0` (default since `v0.6.0`) applies gentle `C²` Gaussian fairing to `r_world` before computing surface normals, eliminating voxel-staircase normal ripples and raising 4-wrap mean `ink_9um` hole correlation from `0.200` → **`0.598`** (`sheetlock_nolag`) / `0.219` → **`0.520`** (`sheetlock_lag`) under the `v0.7.0+` curvilinear frame (full-wrap `w028` / `w029` `r = +0.861 / +0.851`, `0` crossings), while keeping `PHerc. 0211` Fidelity Gate at `CT r=0.9463`, `mo r=0.9261`. On `1,024`-slice real natural `m7 < 20` dropouts (`v0.7.5`, zero synthetic holes, `benchmarks/run_natural_dropout_ink_1024.py`), `sheetlock` (`0` crossings) lifts 6-wrap mean natural-dropout `ink_9um` Pearson `r` from `0.443` / `0.496` → **`0.687`** (full-wrap `r = 0.849`). Use `render_surface_volume_cyl_tiled` / `render_surface_volume_cyl_pair_tiled` for constant-memory tiled rendering of tall wraps.
 
 ## 4. What Is Not Yet Done
 

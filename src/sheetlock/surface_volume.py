@@ -156,6 +156,168 @@ def render_surface_volume_cyl(
     )
 
 
+def render_surface_volume_cyl_tiled(
+    ct_vol_or_box: S3ZarrVolume | np.ndarray,
+    frame: CylindricalFrame,
+    r_idx_zt: np.ndarray,
+    *,
+    origin_zyx: Optional[Tuple[int, int, int]] = None,
+    num_slices: int = 28,
+    slice_step: float = 1.0,
+    normal_sign: float = 1.0,
+    out_hw: Optional[Tuple[int, int]] = None,
+    surface_smooth_sigma: float = 2.0,
+    normal_smooth_sigma: float = 1.0,
+    tile_h: int = 128,
+    order: int = 1,
+    return_grid_zyx: bool = False,
+):
+    """Memory-safe tiled `C²`-faired normal-offset surface volume renderer.
+
+    Smooths `r_world` and computes unit surface normals `(nz, ny, nx)` ONCE across the
+    full `(H, W)` grid so tile boundaries match the monolithic renderer bit-for-bit,
+    then streams `ct_vol_or_box` in `tile_h`-row axial strips into a preallocated
+    `uint8 (num_slices, H, W)` array.
+    """
+    r_world = frame.r_index_to_world(r_idx_zt).astype(np.float64, copy=False)
+    if float(surface_smooth_sigma) > 0.0:
+        r_world = gaussian_filter(r_world, sigma=float(surface_smooth_sigma), mode="nearest")
+    if out_hw is None:
+        mean_r = float(np.nanmedian(r_world))
+        z_len = abs(float(frame.z_coords[-1] - frame.z_coords[0]))
+        arc_len = mean_r * abs(float(frame.theta_coords[-1] - frame.theta_coords[0]))
+        H = max(2, int(round(z_len)) + 1)
+        W = max(2, int(round(arc_len)) + 1)
+    else:
+        H, W = int(out_hw[0]), int(out_hw[1])
+
+    z_grid = np.linspace(frame.z_coords[0], frame.z_coords[-1], H)
+    t_grid = np.linspace(frame.theta_coords[0], frame.theta_coords[-1], W)
+    zi = (z_grid - frame.z_coords[0]) / max(frame.dz, 1e-12)
+    ti = (t_grid - frame.theta_coords[0]) / max(frame.dtheta, 1e-12)
+    ZI, TI = np.meshgrid(zi, ti, indexing="ij")
+    r_sub = map_coordinates(r_world.astype(np.float64), np.stack([ZI, TI], axis=0), order=1, mode="nearest")
+    ZG, TG = np.meshgrid(z_grid, t_grid, indexing="ij")
+    zz, yy, xx = frame.to_zyx(ZG, TG, r_sub)
+
+    ref_zyx = (np.zeros_like(TG), np.sin(TG), np.cos(TG))
+    nz, ny, nx = _compute_unit_normals_zyx(zz, yy, xx, ref_zyx=ref_zyx, smooth_sigma=normal_smooth_sigma)
+
+    pad = int(math.ceil(0.5 * num_slices * abs(slice_step))) + 4
+    out = np.empty((num_slices, H, W), dtype=np.uint8)
+    is_s3 = isinstance(ct_vol_or_box, S3ZarrVolume)
+    ct_arr = None if is_s3 else np.asarray(ct_vol_or_box)
+    orig_base = origin_zyx if origin_zyx is not None else (0, 0, 0)
+    th = max(1, int(tile_h))
+
+    for r0 in range(0, H, th):
+        r1 = min(H, r0 + th)
+        zz_t, yy_t, xx_t = zz[r0:r1], yy[r0:r1], xx[r0:r1]
+        nz_t, ny_t, nx_t = nz[r0:r1], ny[r0:r1], nx[r0:r1]
+        if is_s3:
+            z0 = int(math.floor(zz_t.min())) - pad
+            z1 = int(math.ceil(zz_t.max())) + pad + 1
+            y0 = int(math.floor(yy_t.min())) - pad
+            y1 = int(math.ceil(yy_t.max())) + pad + 1
+            x0 = int(math.floor(xx_t.min())) - pad
+            x1 = int(math.ceil(xx_t.max())) + pad + 1
+            ct_box = ct_vol_or_box.read_box(z0, z1, y0, y1, x0, x1)
+            orig = (z0, y0, x0)
+        else:
+            ct_box = ct_arr
+            orig = orig_base
+        out[:, r0:r1, :] = _sample_normal_stack_from_grid(
+            ct_box, orig, zz_t, yy_t, xx_t, nz_t, ny_t, nx_t,
+            num_slices=num_slices, slice_step=slice_step, normal_sign=normal_sign, order=order,
+        )
+        if is_s3:
+            del ct_box
+
+    if return_grid_zyx:
+        return out, (zz, yy, xx)
+    return out
+
+
+def render_surface_volume_cyl_pair_tiled(
+    ct_vol_or_box: S3ZarrVolume | np.ndarray,
+    frame: CylindricalFrame,
+    r_idx_zt: np.ndarray,
+    *,
+    origin_zyx: Optional[Tuple[int, int, int]] = None,
+    num_slices: int = 28,
+    slice_step: float = 1.0,
+    out_hw: Optional[Tuple[int, int]] = None,
+    surface_smooth_sigma: float = 2.0,
+    normal_smooth_sigma: float = 1.0,
+    tile_h: int = 128,
+    order: int = 1,
+    return_grid_zyx: bool = False,
+):
+    """Render BOTH `normal_sign=+1.0` and `-1.0` surface volumes sharing one CT read pass."""
+    r_world = frame.r_index_to_world(r_idx_zt).astype(np.float64, copy=False)
+    if float(surface_smooth_sigma) > 0.0:
+        r_world = gaussian_filter(r_world, sigma=float(surface_smooth_sigma), mode="nearest")
+    if out_hw is None:
+        mean_r = float(np.nanmedian(r_world))
+        z_len = abs(float(frame.z_coords[-1] - frame.z_coords[0]))
+        arc_len = mean_r * abs(float(frame.theta_coords[-1] - frame.theta_coords[0]))
+        H = max(2, int(round(z_len)) + 1)
+        W = max(2, int(round(arc_len)) + 1)
+    else:
+        H, W = int(out_hw[0]), int(out_hw[1])
+
+    z_grid = np.linspace(frame.z_coords[0], frame.z_coords[-1], H)
+    t_grid = np.linspace(frame.theta_coords[0], frame.theta_coords[-1], W)
+    zi = (z_grid - frame.z_coords[0]) / max(frame.dz, 1e-12)
+    ti = (t_grid - frame.theta_coords[0]) / max(frame.dtheta, 1e-12)
+    ZI, TI = np.meshgrid(zi, ti, indexing="ij")
+    r_sub = map_coordinates(r_world.astype(np.float64), np.stack([ZI, TI], axis=0), order=1, mode="nearest")
+    ZG, TG = np.meshgrid(z_grid, t_grid, indexing="ij")
+    zz, yy, xx = frame.to_zyx(ZG, TG, r_sub)
+
+    ref_zyx = (np.zeros_like(TG), np.sin(TG), np.cos(TG))
+    nz, ny, nx = _compute_unit_normals_zyx(zz, yy, xx, ref_zyx=ref_zyx, smooth_sigma=normal_smooth_sigma)
+
+    pad = int(math.ceil(0.5 * num_slices * abs(slice_step))) + 4
+    out_p = np.empty((num_slices, H, W), dtype=np.uint8)
+    out_m = np.empty((num_slices, H, W), dtype=np.uint8)
+    is_s3 = isinstance(ct_vol_or_box, S3ZarrVolume)
+    ct_arr = None if is_s3 else np.asarray(ct_vol_or_box)
+    orig_base = origin_zyx if origin_zyx is not None else (0, 0, 0)
+    th = max(1, int(tile_h))
+
+    for r0 in range(0, H, th):
+        r1 = min(H, r0 + th)
+        zz_t, yy_t, xx_t = zz[r0:r1], yy[r0:r1], xx[r0:r1]
+        nz_t, ny_t, nx_t = nz[r0:r1], ny[r0:r1], nx[r0:r1]
+        if is_s3:
+            z0 = int(math.floor(zz_t.min())) - pad
+            z1 = int(math.ceil(zz_t.max())) + pad + 1
+            y0 = int(math.floor(yy_t.min())) - pad
+            y1 = int(math.ceil(yy_t.max())) + pad + 1
+            x0 = int(math.floor(xx_t.min())) - pad
+            x1 = int(math.ceil(xx_t.max())) + pad + 1
+            ct_box = ct_vol_or_box.read_box(z0, z1, y0, y1, x0, x1)
+            orig = (z0, y0, x0)
+        else:
+            ct_box = ct_arr
+            orig = orig_base
+        out_p[:, r0:r1, :] = _sample_normal_stack_from_grid(
+            ct_box, orig, zz_t, yy_t, xx_t, nz_t, ny_t, nx_t,
+            num_slices=num_slices, slice_step=slice_step, normal_sign=1.0, order=order,
+        )
+        out_m[:, r0:r1, :] = _sample_normal_stack_from_grid(
+            ct_box, orig, zz_t, yy_t, xx_t, nz_t, ny_t, nx_t,
+            num_slices=num_slices, slice_step=slice_step, normal_sign=-1.0, order=order,
+        )
+        if is_s3:
+            del ct_box
+
+    if return_grid_zyx:
+        return out_p, out_m, (zz, yy, xx)
+    return out_p, out_m
+
+
 def render_surface_volume_tifxyz(
     ct_vol: S3ZarrVolume,
     mesh: TifxyzMesh,

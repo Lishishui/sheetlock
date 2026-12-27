@@ -1,7 +1,7 @@
 # sheetlock
 
 [![CI](https://github.com/Lishishui/sheetlock/actions/workflows/ci.yml/badge.svg)](https://github.com/Lishishui/sheetlock/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.7.4-blue)](https://github.com/Lishishui/sheetlock/releases/tag/v0.7.4)
+[![Release](https://img.shields.io/badge/release-v0.7.5-blue)](https://github.com/Lishishui/sheetlock/releases/tag/v0.7.5)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **Coupled multi-sheet optimal-surface unwrapper and merger/hole repair solver for Herculaneum papyrus scrolls.**
@@ -11,15 +11,18 @@ Targets [Vesuvius Challenge 2026 Open Problem #2](https://scrollprize.org/2026_o
 - **Fused 3D TLS Curvilinear Characteristic-Frame Coupled Min-Cut (`v0.7.0+`)**: Coherence-weighted 3D structure-tensor slope field + RK2 characteristic guides + full-resolution Stage 1a (`cr=1`) & residual-smooth Stage 1b min-cut enforcing exact global separation ($d_{\min,k} \le r_{k+1} - r_k \le d_{\max,k}$) and shifted-PAVA sub-voxel refinement.
 - **Zero-crossing `1,024`-slice (`9.59 mm`) constant-memory streaming**: **`MAE = 2.116 vx (19.81 µm)`**, jump **`5.61%`**, **`0` crossings** at **`1,167.4 MiB` Peak RSS** (`v0.7.3` re-run; `1,195.6 MiB` `v0.7.0`, `tile_ws = 278.9–287.7 MiB`) — beating both `greedy_ridge` (`3.10 vx` / `265,380` crossings) and `independent_optimal` (`2.68 vx` / `209,953` crossings), slashing real natural `m7 < 20` dropout jump rate **`54.25%` → `17.30%` (`-68.1%`)**.
 - **`C²` surface-normal fairing + `scrollprize/ink_9um`**: Removes voxel-staircase normal ripples before 28-layer OME-Zarr rendering (`w028` / `w029` full-wrap `r = +0.861 / +0.851`, 4-wrap mean hole `r = +0.598`, **`0` crossings**).
-- **Official C++ `ScrollPrize/villa` (`54e1f07`) verified**: compiled Linux **`vc_object_store`** ingests **`6/6`** `1,024`-slice wraps + intact & tear-masked meshes (`problems=[]`, RFC-4122 UUIDs enforced via `--require-uuid`); prebuilt Win64 **`vc_tifxyz2obj.exe`** passes **`9/9`** meshes exit `0`; **`41/41` unit tests**.
+- **Pure real natural `m7 < 20` dropout `ink_9um` recovery (`v0.7.5`, zero synthetic holes)**: Across all 6 `1,024`-slice wraps (`17.69%` real natural dropout), `sheetlock` (`0` crossings) raises 6-wrap mean natural-dropout Pearson `r` **`0.443` / `0.496` → `0.687`** (`w027` `43.4%` dropout: **`+0.787`** vs `+0.580` / `+0.223`; `w029`: **`+0.895`** vs `+0.226` / `+0.300`) and full-wrap mean `r` **`0.699` / `0.777` → `0.849`**.
+- **Official C++ `ScrollPrize/villa` (`54e1f07`) verified**: compiled Linux **`vc_object_store`** ingests **`6/6`** `1,024`-slice wraps + intact & tear-masked meshes (`problems=[]`, RFC-4122 UUIDs enforced via `--require-uuid`); prebuilt Win64 **`vc_tifxyz2obj.exe`** passes **`9/9`** meshes exit `0`; **`44/44` unit tests**.
 
-> Full version history (`v0.7.0` → `v0.7.4`) lives in [`CHANGELOG.md`](CHANGELOG.md). Integration guide: [`docs/VILLA_INTEGRATION.md`](docs/VILLA_INTEGRATION.md).
+> Full version history (`v0.7.0` → `v0.7.5`) lives in [`CHANGELOG.md`](CHANGELOG.md). Integration guide: [`docs/VILLA_INTEGRATION.md`](docs/VILLA_INTEGRATION.md).
 
 ---
 
 ## Key Real-Scroll Figures
 
 ![1,024-Slice Constant-Memory Streaming Unwrapping](docs/figures/fig8_streaming_1024slices.png)
+
+![1,024-Slice Real Natural m7<20 Dropout Ink Recovery](docs/figures/fig10_pherc0139_natural_dropout_ink_1024.png)
 
 ![Official ink_9um Fidelity Gate & Hole-Bridging Recovery](docs/figures/fig6_ink_recovery_proof.png)
 
@@ -61,7 +64,20 @@ All metrics are copied verbatim from [`benchmarks/results.json`](benchmarks/resu
 Model: `scrollprize/ink_9um` (`hybrid_3d2d-seed43/step-020000.pth`, MIT, `strict=True`, `ls ∈ {4,6,8}`).
 
 - **Fidelity gate (`PHerc. 0211` `crop1711`)**: Official S3 SV → `mo(4,6,8)` **`r=0.9527`** (`ls=6` `r=0.9520`, Dice `0.8374`, AUROC `0.9781`); `sheetlock` renderer (`σ=0.0 → 2.0`): CT **`r=0.9439 → 0.9463`**, `mo(4,6,8)` **`r=0.9279 → 0.9261`**, AUROC **`0.9760`**.
-- **`PHerc. 0139` 256-slice `64×28` hole recovery (`C²` `σ=2.0` applied identically to ALL methods incl. GT)**:
+
+### Real Natural `m7 < 20` Dropout `ink_9um` Recovery (`1,024` Slices, Zero Synthetic Holes)
+
+Reproduced end-to-end by [`benchmarks/run_natural_dropout_ink_1024.py`](benchmarks/run_natural_dropout_ink_1024.py) ([`results_natural_dropout_ink_1024.json`](benchmarks/results_natural_dropout_ink_1024.json)): `PHerc. 0139` `w025–w030` (`z=4400..5424`, `9.59 mm`, `17.69%` real natural `m7 < 20` dropouts, `C² σ=2.0` + `mo(4,6,8)` applied identically to GT and all solvers).
+
+| Split (6-Wrap Mean) | `greedy_ridge` (`265,380` cross) | `independent_optimal` (`209,953` cross) | **`sheetlock` (`0` cross)** |
+| :--- | :---: | :---: | :---: |
+| **Full wrap** (`r` / Dice / AUROC) | `0.699` / `0.623` / `0.880` | `0.777` / `0.689` / `0.900` | **`0.849` / `0.747` / `0.938`** |
+| **Natural `m7<20` dropout** (`r` / Dice / AUROC) | `0.443` / `0.383` / `0.769` | `0.496` / `0.467` / `0.770` | **`0.687` / `0.595` / `0.868`** |
+| **High-jump natural dropout** (`>4 vx`, `r`) | `0.439` | `0.481` | **`0.682`** |
+
+Standout real-dropout wraps: **`w027`** (`43.4%` dropout): `sheetlock` **`r=+0.787`** vs `indep +0.580` / `greedy +0.223`; **`w029`** (`7.6%`): **`+0.895`** vs `+0.226` / `+0.300`; **`w030`** (`12.4%`): **`+0.720`** vs `+0.428` / `+0.531` (`w026`: `+0.271` vs `+0.162` / `+0.213`; `w025`: `+0.839` vs `+0.918`; `w028`: `+0.610` vs `+0.664`).
+
+### Synthetic `64×28` Hole Recovery Ablation (`256` Slices)
 
 | Wrap (`ns`) | Method | Geo MAE | Hole MAE | Full `r` (`C² mo`) | Hole `r` / Dice / AUROC (`C² mo`) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
@@ -82,7 +98,7 @@ Model: `scrollprize/ink_9um` (`hybrid_3d2d-seed43/step-020000.pth`, MIT, `strict
 git clone https://github.com/Lishishui/sheetlock.git
 cd sheetlock
 pip install -e ".[dev]"
-pytest -v                                                             # 41/41 tests pass
+pytest -v                                                             # 44/44 tests pass
 python examples/villa_dropin_repair.py --out outputs/villa_demo --detect-tears --export-sv
 sheetlock validate-tifxyz --require-uuid outputs/pherc0139_1024sl_streaming/w028_1024sl_sheetlock.tifxyz
 ```

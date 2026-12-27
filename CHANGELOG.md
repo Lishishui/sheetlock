@@ -4,6 +4,19 @@ All notable changes and verified benchmark milestones for `sheetlock` are docume
 
 ---
 
+## v0.7.5 (Real Natural `m7<20` Dropout Ink-Recovery Proof, Tiled `C²` Renderer & GPU `robust_mad`)
+
+- **Real natural `m7 < 20` dropout `ink_9um` benchmark (zero synthetic holes)** (`benchmarks/run_natural_dropout_ink_1024.py`, `benchmarks/results_natural_dropout_ink_1024.json`, `docs/figures/fig10_pherc0139_natural_dropout_ink_1024.png`):
+  - Full `1,024`-slice (`9.59 mm`) `PHerc. 0139 w025–w030` evaluation across `17.69%` real natural `m7 < 20` dropouts under identical `C² σ=2.0` and `scrollprize/ink_9um mo(4,6,8)`.
+  - 6-wrap mean natural-dropout Pearson `r`: `greedy_ridge` `0.4428` (`265,380` cross) / `independent_optimal` `0.4964` (`209,953` cross) → **`sheetlock` `0.6871` (`0` cross)**; Dice `0.3830 / 0.4665 → 0.5945`; AUROC `0.7689 / 0.7703 → 0.8679`.
+  - Full-wrap 6-wrap mean: `r = 0.6993 / 0.7774 → 0.8486`, Dice `0.6230 / 0.6886 → 0.7471`, AUROC `0.8804 / 0.8995 → 0.9375`.
+  - Standout wraps: `w027` (`43.4%` dropout) **`+0.787`** vs `+0.580` / `+0.223`; `w029` **`+0.895`** vs `+0.226` / `+0.300`; `w030` **`+0.720`** vs `+0.428` / `+0.531`.
+- **Promoted tiled `C²` surface-volume renderers** (`src/sheetlock/surface_volume.py`): added `render_surface_volume_cyl_tiled` (bit-exact match to monolithic `render_surface_volume_cyl`) and `render_surface_volume_cyl_pair_tiled` (shares one CT chunk-read pass for both `normal_sign = ±1.0`).
+- **Promoted GPU-vectorized `robust_mad` normalization** (`src/sheetlock/ink_eval.py`): added `_robust_mad_normalize_batch_torch` (using `torch.quantile(..., 0.5)` matching `np.median` on even/odd patch counts within `< 1e-4` on continuous floats, exact on `uint8`) and `gpu_norm=True` fast path in `predict_ink_map` / `predict_ink_map_multioffset` (`~3.7×` faster on RTX 4060).
+- Unit tests: **44/44 passed** (including `tests/test_v075.py`).
+
+---
+
 ## v0.7.4 (C++ `vc_object_store` Ingest Verification, UUID Validator & Version Sync)
 
 - **Compiled C++ `vc_object_store` (`ScrollPrize/villa 54e1f07`) verification**: Confirmed **all `6/6` `1,024`-slice streaming wraps** plus freshly exported intact and tear-masked (`mask.tif`) `sheetlock` meshes ingest cleanly via `ObjectStore.ingest_geometry_source("surface", ...)` with **`problems=[]`** (while pre-`v0.7.1` 16-hex legacy UUIDs are rejected by C++ as `invalid UUID`).
